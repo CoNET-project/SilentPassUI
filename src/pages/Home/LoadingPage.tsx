@@ -40,6 +40,7 @@ import { BIZ_PUBLIC_LOGO512, bizBrandFocusRingClass } from '@/pages/Home/brandUi
 import { OnboardingBusinessDetailsScreen } from '@/pages/Home/OnboardingBusinessDetailsScreen'
 import {
 	OnboardingBusinessDiscoveryForm,
+	isOnboardingBusinessNameLengthValid,
 	businessTypeToOrgType,
 	orgTypeToBusinessType,
 	shouldCollapseOnboardingDetailsOnStoreNameChange,
@@ -650,6 +651,7 @@ export default function BeamioOnboardingModal({
 
 	const submitOnboardingDiscovery = () => {
 		const trimmedStoreName = detailBusinessName.trim()
+		if (!isOnboardingBusinessNameLengthValid(detailBusinessName)) return
 		const bt = orgTypeToBusinessType(detailOrgType) ?? coverBusinessType
 		setDetailBusinessName(trimmedStoreName)
 		setCoverBusinessType(bt)

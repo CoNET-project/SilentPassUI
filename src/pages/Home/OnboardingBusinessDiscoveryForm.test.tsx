@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import {
 	OnboardingBusinessDiscoveryForm,
+	isOnboardingBusinessNameLengthValid,
 	ONBOARDING_BUSINESS_NAME_MAX_LENGTH,
 	shouldCollapseOnboardingDetailsOnStoreNameChange,
 	type OnboardingBusinessDiscoveryFormProps,
@@ -500,5 +501,78 @@ describe('OnboardingBusinessDiscoveryForm', () => {
 
 		const zhInput = screen.getByLabelText('商户名称') as HTMLInputElement
 		expect(zhInput.placeholder).toBe('例如：Main Street Roasters')
+	})
+
+	test('11. Skip-provided 121-character name is blocked with an inline message and becomes valid at 120', () => {
+		const onSubmit = jest.fn()
+		render(
+			<ControlledDiscoveryHarness
+				initialStoreName={'A'.repeat(121)}
+				initialDetailsVisible={true}
+				initialChannelKind="physical"
+				initialCategory="food-beverage"
+				initialOrgType="sme"
+				initialCountry="CA"
+				initialCity="Toronto"
+				initialProvince="ON"
+				initialTermsAccepted={true}
+				onSubmit={onSubmit}
+			/>,
+		)
+
+		const nameInput = screen.getByLabelText('Business Name') as HTMLInputElement
+		const submitButton = screen.getByRole('button', { name: 'Next: Claim Your @BeamioTag' })
+		expect(nameInput.value).toHaveLength(121)
+		expect(screen.getByText('Business name must be 120 characters or fewer.')).toBeInTheDocument()
+		expect(submitButton).toBeDisabled()
+		userEvent.click(submitButton)
+		expect(onSubmit).not.toHaveBeenCalled()
+
+		fireEvent.change(nameInput, { target: { value: 'A'.repeat(120) } })
+		expect(screen.queryByText('Business name must be 120 characters or fewer.')).not.toBeInTheDocument()
+		expect(submitButton).toBeEnabled()
+		userEvent.click(submitButton)
+		expect(onSubmit).toHaveBeenCalledTimes(1)
+	})
+
+	test('12. 130-character AI candidate is editable and remains blocked until reduced to 120', async () => {
+		const longName = 'B'.repeat(130)
+		jest.spyOn(onboardingBusinessLookup, 'lookupOnboardingBusinesses').mockResolvedValue({
+			ok: true,
+			candidates: [makeCandidate({ name: longName })],
+		})
+		const onSubmit = jest.fn()
+		render(<ControlledDiscoveryHarness initialTermsAccepted={true} onSubmit={onSubmit} />)
+
+		const aiBox = screen.getByPlaceholderText(
+			'Ask with a website, business name, or attach a menu / flyer / PDF',
+		)
+		userEvent.type(aiBox, 'long business')
+		await act(async () => {
+			userEvent.click(screen.getByRole('button', { name: 'Send' }))
+			await Promise.resolve()
+		})
+		userEvent.click(await screen.findByRole('option'))
+
+		const nameInput = await screen.findByLabelText('Business Name') as HTMLInputElement
+		const submitButton = screen.getByRole('button', { name: 'Next: Claim Your @BeamioTag' })
+		expect(nameInput.value).toBe(longName)
+		expect(screen.getByText('Business name must be 120 characters or fewer.')).toBeInTheDocument()
+		expect(submitButton).toBeDisabled()
+		userEvent.click(submitButton)
+		expect(onSubmit).not.toHaveBeenCalled()
+
+		fireEvent.change(nameInput, { target: { value: 'B'.repeat(120) } })
+		expect(screen.queryByText('Business name must be 120 characters or fewer.')).not.toBeInTheDocument()
+		expect(submitButton).toBeEnabled()
+		userEvent.click(submitButton)
+		expect(onSubmit).toHaveBeenCalledTimes(1)
+	})
+
+	test('13. shared business-name length guard accepts only trimmed lengths 3 through 120', () => {
+		expect(isOnboardingBusinessNameLengthValid(' AB ')).toBe(false)
+		expect(isOnboardingBusinessNameLengthValid(' ABC ')).toBe(true)
+		expect(isOnboardingBusinessNameLengthValid('A'.repeat(120))).toBe(true)
+		expect(isOnboardingBusinessNameLengthValid('A'.repeat(121))).toBe(false)
 	})
 })

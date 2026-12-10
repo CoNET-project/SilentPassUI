@@ -148,6 +148,11 @@ function SelectChevron(): React.ReactElement {
 
 export const ONBOARDING_BUSINESS_NAME_MAX_LENGTH = 120
 
+export function isOnboardingBusinessNameLengthValid(value: string): boolean {
+	const length = value.trim().length
+	return length > 2 && length <= ONBOARDING_BUSINESS_NAME_MAX_LENGTH
+}
+
 export function shouldCollapseOnboardingDetailsOnStoreNameChange(
 	detailsVisible: boolean,
 	nextStoreName: string,
@@ -230,7 +235,7 @@ export function OnboardingBusinessDiscoveryForm({
 	const subOptions = useMemo(() => subsForChannel(channelKind), [channelKind])
 
 	const canSubmit =
-		storeName.trim().length > 2 &&
+		isOnboardingBusinessNameLengthValid(storeName) &&
 		Boolean(channelKind) &&
 		Boolean(category.trim()) &&
 		Boolean(orgType) &&
@@ -304,6 +309,11 @@ export function OnboardingBusinessDiscoveryForm({
 								autoComplete="organization"
 								className={inputClass}
 							/>
+							{storeName.trim().length > ONBOARDING_BUSINESS_NAME_MAX_LENGTH ? (
+								<p className="ml-1 text-sm text-red-700" role="alert">
+									{tu('onb_business_name_too_long')}
+								</p>
+							) : null}
 							{onSelectLookupCandidate && onShowDetailsManually ? (
 								<button
 									type="button"

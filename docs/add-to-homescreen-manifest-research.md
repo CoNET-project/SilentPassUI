@@ -49,7 +49,7 @@
 在 Nginx 或 API 层按 `start_url` 查询参数返回对应 manifest：
 
 ```
-GET /app/manifest.json?start_url=https://beamio.app/?beamioTag=xxx&MasterKey=yyy
+GET /app/manifest.json?start_url=https://beamio.ca/?beamioTag=xxx&MasterKey=yyy
 → 返回 start_url 为该 URL 的 manifest
 ```
 

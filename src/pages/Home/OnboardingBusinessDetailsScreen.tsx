@@ -321,7 +321,7 @@ export function OnboardingBusinessDetailsScreen({
 					>
 						{tu('onb_terms_of_service')}
 					</button>
-					<a className="transition-colors hover:text-[#1562f0]" href="mailto:support@beamio.app?subject=Beamio%20Business%20help">
+					<a className="transition-colors hover:text-[#1562f0]" href="mailto:support@beamio.ca?subject=Beamio%20Business%20help">
 						{tu('onb_help_center')}
 					</a>
 				</div>

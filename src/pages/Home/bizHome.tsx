@@ -693,7 +693,7 @@ const BizHome = () => {
 						{tu('new_device_or_lost_keys_import_recovery_qr')}
 					</button>
 					<a
-						href="mailto:support@beamio.app?subject=Beamio%20Business%20workspace"
+						href="mailto:support@beamio.ca?subject=Beamio%20Business%20workspace"
 						tabIndex={5}
 						className={`${headlineFont} mx-auto inline-flex items-center justify-center gap-2 text-sm font-medium text-[#747779] transition-colors hover:text-[#2c2f31]`}
 					>

@@ -69,7 +69,7 @@ http {
 
   server {
     listen 443 ssl;
-    server_name beamio.app;
+    server_name beamio.ca;
 
     # 动态 manifest：由 njs 根据 start_url 参数生成
     location = /app/manifest.json {

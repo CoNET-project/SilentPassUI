@@ -21,7 +21,7 @@ This file provides focused, actionable context for AI developers to be productiv
 ## Integrations
 - **Backend:** Local servers at `127.0.0.1:3001` (VPN), `127.0.0.1:8888`; bridges via `Bridge.send()`, `window.webkit.messageHandlers`.
 - **Blockchain:** Ethereum (ethers.js, Base network, USDC); Solana (@coral-xyz/anchor, @jup-ag/api for swaps).
-- **External APIs:** Beamio (`beamio.app`), CONET (`apiv4.conet.network`), IPFS (`ipfs.conet.network`).
+- **External APIs:** Beamio (`beamio.ca`), CONET (`apiv4.conet.network`), IPFS (`ipfs.conet.network`).
 - **Crypto:** @noble/hashes (argon2id), cbor-x, bs58, tweetnacl.
 
 ## Conventions

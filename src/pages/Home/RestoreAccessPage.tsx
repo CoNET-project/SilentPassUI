@@ -197,7 +197,7 @@ export default function RestoreAccessPage({
 						) : null}
 
 						<a
-							href="mailto:support@beamio.app?subject=Beamio%20Business%20recovery"
+							href="mailto:support@beamio.ca?subject=Beamio%20Business%20recovery"
 							className="inline-flex items-center gap-2 font-medium text-[#0051d1] transition-all hover:underline"
 						>
 							<HelpCircle className="h-[18px] w-[18px]" strokeWidth={2} aria-hidden />

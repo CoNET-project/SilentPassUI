@@ -999,7 +999,7 @@ export default function BeamioOnboardingModal({
 				<div className="text-center tracking-[0.2em] md:text-left">{tu('onb_footer_hosted')}</div>
 				<div className="flex flex-wrap justify-center gap-8 text-[11px] font-bold tracking-widest">
 					{onboardingLegalFooterLinks}
-					<a className="transition-colors hover:text-[#1562f0]" href="mailto:support@beamio.app?subject=Beamio%20Business%20help">
+					<a className="transition-colors hover:text-[#1562f0]" href="mailto:support@beamio.ca?subject=Beamio%20Business%20help">
 						{tu('onb_help_center')}
 					</a>
 				</div>
@@ -1121,7 +1121,7 @@ export default function BeamioOnboardingModal({
 					{onboardingLegalFooterLinks}
 					<a
 						className="text-[#1562F0] transition-colors hover:text-[#0d4fc4]"
-						href="mailto:support@beamio.app?subject=Beamio%20OS%20help"
+						href="mailto:support@beamio.ca?subject=Beamio%20OS%20help"
 					>
 						{tu('onb_help_center')}
 					</a>

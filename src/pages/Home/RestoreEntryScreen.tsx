@@ -212,7 +212,7 @@ const RestoreEntryScreen = ({
 					</div>
 				</div>
 				<a
-					href="mailto:support@beamio.app?subject=Beamio%20Business%20help"
+					href="mailto:support@beamio.ca?subject=Beamio%20Business%20help"
 					className={`flex h-10 w-10 items-center justify-center rounded-full text-[#747779] transition hover:text-[#1562f0] ${bizBrandFocusRingClass}`}
 					aria-label="Help"
 				>
@@ -320,7 +320,7 @@ const RestoreEntryScreen = ({
 								</div>
 								<div className="text-right">
 									<a
-										href="mailto:support@beamio.app?subject=Beamio%20Business%20password%20help"
+										href="mailto:support@beamio.ca?subject=Beamio%20Business%20password%20help"
 										className="text-sm font-semibold text-[#1562f0] transition-colors hover:text-[#0047b8]"
 									>
 										Forgot Password?
@@ -475,13 +475,13 @@ const RestoreEntryScreen = ({
 						Terms of Service
 					</a>
 					<a
-						href="mailto:support@beamio.app?subject=Beamio%20Business%20security"
+						href="mailto:support@beamio.ca?subject=Beamio%20Business%20security"
 						className="text-xs uppercase tracking-widest text-slate-400 transition-colors hover:text-[#1562f0]"
 					>
 						Security Architecture
 					</a>
 					<a
-						href="mailto:support@beamio.app?subject=Beamio%20Business%20support"
+						href="mailto:support@beamio.ca?subject=Beamio%20Business%20support"
 						className="text-xs uppercase tracking-widest text-slate-400 transition-colors hover:text-[#1562f0]"
 					>
 						Contact Support

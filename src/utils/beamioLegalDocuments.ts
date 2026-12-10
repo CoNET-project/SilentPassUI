@@ -23,14 +23,14 @@ export type BeamioLegalDocument = {
 	contactLead?: string
 }
 
-const CONTACT_EMAIL = 'support@beamio.app'
+const CONTACT_EMAIL = 'support@beamio.ca'
 
 const PRIVACY_EN: BeamioLegalDocument = {
 	id: 'privacy',
 	title: 'BEAMIO GLOBAL PRIVACY POLICY',
 	lastUpdatedLabel: 'Last Updated: August 16, 2026',
 	intro: [
-		'This Privacy Policy explains how the applicable Beamio operating entity (defined below) (“Beamio”, “we”, “us”, or “our”) collects, uses, and shares information when you use our website at beamio.app, related non-custodial interfaces, and services (the “Service”).',
+		'This Privacy Policy explains how the applicable Beamio operating entity (defined below) (“Beamio”, “we”, “us”, or “our”) collects, uses, and shares information when you use our website at beamio.ca, related non-custodial interfaces, and services (the “Service”).',
 	],
 	sections: [
 		{
@@ -171,7 +171,7 @@ const PRIVACY_ZH: BeamioLegalDocument = {
 	title: 'BEAMIO 全球隐私政策',
 	lastUpdatedLabel: '最后更新日期：2026年8月16日',
 	intro: [
-		'本隐私政策解释了适用的 Beamio 运营实体（定义见下文）（“Beamio”、“我们”或“我们的”）在您使用我们的 beamio.app 网站、相关的非托管界面和服务（“服务”）时如何收集、使用和共享信息。',
+		'本隐私政策解释了适用的 Beamio 运营实体（定义见下文）（“Beamio”、“我们”或“我们的”）在您使用我们的 beamio.ca 网站、相关的非托管界面和服务（“服务”）时如何收集、使用和共享信息。',
 	],
 	sections: [
 		{
@@ -292,7 +292,7 @@ const TERMS_EN: BeamioLegalDocument = {
 	title: 'BEAMIO WEBSITE GENERAL TERMS OF USE',
 	lastUpdatedLabel: 'Last Updated: August 16, 2026',
 	intro: [
-		'These Terms of Use (the “Terms”) constitute a legally binding agreement between you (“you” or “user”) and the applicable Beamio operating entity (defined below) governing your access to and use of the beamio.app website and any related non-custodial web interfaces (collectively, the “Site” or “Interface”).',
+		'These Terms of Use (the “Terms”) constitute a legally binding agreement between you (“you” or “user”) and the applicable Beamio operating entity (defined below) governing your access to and use of the beamio.ca website and any related non-custodial web interfaces (collectively, the “Site” or “Interface”).',
 	],
 	notice: 'IMPORTANT – READ CAREFULLY:',
 	sections: [
@@ -423,7 +423,7 @@ const TERMS_ZH: BeamioLegalDocument = {
 	title: 'BEAMIO 网站通用使用条款',
 	lastUpdatedLabel: '最后更新日期：2026年8月16日',
 	intro: [
-		'本使用条款（“条款”）构成您（“您”或“用户”）与适用的 Beamio 运营实体（定义见下文）之间具有法律约束力的协议，管辖您对 beamio.app 网站及任何相关非托管网络界面（统称“网站”或“界面”）的访问和使用。',
+		'本使用条款（“条款”）构成您（“您”或“用户”）与适用的 Beamio 运营实体（定义见下文）之间具有法律约束力的协议，管辖您对 beamio.ca 网站及任何相关非托管网络界面（统称“网站”或“界面”）的访问和使用。',
 	],
 	notice: '重要提示 – 请仔细阅读：',
 	sections: [

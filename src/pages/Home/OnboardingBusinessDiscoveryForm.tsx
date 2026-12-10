@@ -146,6 +146,15 @@ function SelectChevron(): React.ReactElement {
 	)
 }
 
+export const ONBOARDING_BUSINESS_NAME_MAX_LENGTH = 120
+
+export function shouldCollapseOnboardingDetailsOnStoreNameChange(
+	detailsVisible: boolean,
+	nextStoreName: string,
+): boolean {
+	return !detailsVisible && !nextStoreName.trim()
+}
+
 export type OnboardingBusinessDiscoveryFormProps = {
 	storeName: string
 	setStoreName: (v: string) => void
@@ -165,11 +174,11 @@ export type OnboardingBusinessDiscoveryFormProps = {
 	setTermsAccepted: (v: boolean) => void
 	onOpenLegalDoc: (docId: 'privacy' | 'terms') => (e: React.MouseEvent) => void
 	onSubmit: () => void
-	/** Choosing a lookup result hydrates this form; remaining fields stay hidden until then. */
+	/** Choosing a lookup result hydrates this form and unlocks detailed setup; Business Name switches to plain text while detailed fields stay visible. */
 	onSelectLookupCandidate?: (candidate: OnboardingBusinessLookupCandidate) => void
-	/** Category, location, terms, and Next stay hidden until a lookup candidate is chosen. */
+	/** When true, hide the AI lookup box and show the plain Business Name field plus category, location, terms, and Next. */
 	detailsVisible?: boolean
-	/** Show those fields without an AI lookup result. */
+	/** Toggle detailed setup between AI lookup mode and manual Business Name mode. */
 	onShowDetailsManually?: () => void
 	/** Skip refetch after a pick; focus still reopens the last suggestion list. */
 	lookupSkipValue?: string
@@ -266,7 +275,7 @@ export function OnboardingBusinessDiscoveryForm({
 
 			<div className="space-y-8">
 				<div className="space-y-2">
-					{onSelectLookupCandidate ? (
+					{onSelectLookupCandidate && !detailsVisible ? (
 						<BusinessNameLookupField
 							id={`${idPrefix}-name`}
 							value={storeName}
@@ -288,12 +297,23 @@ export function OnboardingBusinessDiscoveryForm({
 							<input
 								id={`${idPrefix}-name`}
 								type="text"
+								maxLength={ONBOARDING_BUSINESS_NAME_MAX_LENGTH}
 								value={storeName}
 								onChange={(e) => setStoreName(e.target.value)}
 								placeholder={tu('onb_business_name_ph')}
 								autoComplete="organization"
 								className={inputClass}
 							/>
+							{onSelectLookupCandidate && onShowDetailsManually ? (
+								<button
+									type="button"
+									aria-pressed={true}
+									className={`mt-3 w-full rounded-xl border border-[#1562f0] bg-[#1562f0]/10 px-4 py-3 text-[15px] font-semibold text-[#1562f0] transition hover:border-[#1562f0]/50 hover:bg-[#1562f0]/5 ${bizBrandFocusRingClass}`}
+									onClick={onShowDetailsManually}
+								>
+									{tu('onb_lookup_hide_details')}
+								</button>
+							) : null}
 						</>
 					)}
 				</div>

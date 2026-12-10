@@ -39,6 +39,13 @@ module.exports = {
             }
         }
     },
+    jest: {
+        configure: {
+            moduleNameMapper: {
+                '^@/(.*)$': '<rootDir>/src/$1',
+            },
+        },
+    },
     webpack: {
         alias: {
             '@': path.resolve(__dirname, 'src'), // 让 @ 指向 src 目录

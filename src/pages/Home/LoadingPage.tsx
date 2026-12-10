@@ -42,6 +42,7 @@ import {
 	OnboardingBusinessDiscoveryForm,
 	businessTypeToOrgType,
 	orgTypeToBusinessType,
+	shouldCollapseOnboardingDetailsOnStoreNameChange,
 	type OrgTypeSelect,
 } from '@/pages/Home/OnboardingBusinessDiscoveryForm'
 import {
@@ -529,7 +530,9 @@ export default function BeamioOnboardingModal({
 		setStoreName: (v: string) => {
 			setLookupSkipName('')
 			setDetailBusinessName(v)
-			if (!v.trim()) collapseCoverDetails()
+			if (shouldCollapseOnboardingDetailsOnStoreNameChange(coverDetailsUnlocked, v)) {
+				collapseCoverDetails()
+			}
 		},
 		channelKind: detailChannelKind,
 		setChannelKind: (v: VerraBusinessChannelKind) => setDetailChannelKind(v),
@@ -551,11 +554,10 @@ export default function BeamioOnboardingModal({
 		onOpenLegalDoc: openOnboardingLegalDoc,
 		detailsVisible: coverDetailsUnlocked,
 		onShowDetailsManually: () => {
-			setCoverDetailsUnlocked((open) => {
-				const next = !open
-				persistOnboardingDraft({ coverDetailsUnlocked: next })
-				return next
-			})
+			const next = !coverDetailsUnlocked
+			if (!next) setLookupSkipName('')
+			setCoverDetailsUnlocked(next)
+			persistOnboardingDraft({ coverDetailsUnlocked: next })
 		},
 		lookupSkipValue: lookupSkipName,
 		cardSetupPreparing: cardSetupPreparing || handoffWalletBusy,
@@ -647,7 +649,9 @@ export default function BeamioOnboardingModal({
 	}
 
 	const submitOnboardingDiscovery = () => {
+		const trimmedStoreName = detailBusinessName.trim()
 		const bt = orgTypeToBusinessType(detailOrgType) ?? coverBusinessType
+		setDetailBusinessName(trimmedStoreName)
 		setCoverBusinessType(bt)
 		setCoverTermsAccepted(true)
 		const assets = loadOnboardingCardSetupAssets()
@@ -655,7 +659,7 @@ export default function BeamioOnboardingModal({
 		persistOnboardingDraft({
 			businessType: bt,
 			onboardingTermsAccepted: true,
-			storeName: detailBusinessName,
+			storeName: trimmedStoreName,
 			category: detailCategory,
 			country: detailCountry,
 			city: detailCity,

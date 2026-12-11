@@ -69,6 +69,24 @@ export async function readCardSettlementOracleRate(
   }
 }
 
+/** Read the exact E18 Oracle integer. USDC alone is the no-Oracle 1:1 exception. */
+export async function readCardSettlementOracleRateE18(
+  currencyRaw: string,
+  readRateE18ByEnum: (contractIndex: number) => Promise<bigint>,
+): Promise<bigint | null> {
+  const currency = normalizeCardSettlementCurrencyCode(currencyRaw)
+  if (!currency) return null
+  if (currency === 'USDC') return 10n ** 18n
+  const item = CARD_SETTLEMENT_CURRENCIES.find((candidate) => candidate.code === currency)
+  if (!item) return null
+  try {
+    const rateE18 = await readRateE18ByEnum(item.contractIndex)
+    return rateE18 > 0n ? rateE18 : null
+  } catch {
+    return null
+  }
+}
+
 export function getDefaultSettlementCurrency(countryRaw: string | null | undefined): CardSettlementCurrency {
   const country = normalizeOnboardingCountryCode(typeof countryRaw === 'string' ? countryRaw : '')
   if (country === 'CA') return 'CAD'
@@ -121,6 +139,24 @@ export function cardSettlementTopupCap(currency: string, oracleUsdcPerUnit: numb
   if (!Number.isFinite(oracleUsdcPerUnit) || !oracleUsdcPerUnit || oracleUsdcPerUnit <= 0) return null
   const scale = 10 ** cardSettlementMinorDigits(currency)
   return Math.floor((100_000 / oracleUsdcPerUnit) * scale) / scale
+}
+
+/** Exact downward-rounded cap from the CoNET Oracle's E18 integer rate. */
+export function cardSettlementTopupCapFromE18(currency: string, rateE18: bigint | null | undefined): number | null {
+  const code = normalizeCardSettlementCurrencyCode(currency)
+  if (!code) return null
+  if (code === 'USDC') return 100_000
+  if (rateE18 == null || rateE18 <= 0n) return null
+  const scale = 10n ** BigInt(cardSettlementMinorDigits(code))
+  const capMinor = (100_000n * 10n ** 18n * scale) / rateE18
+  if (capMinor > BigInt(Number.MAX_SAFE_INTEGER)) return null
+  return Number(capMinor) / Number(scale)
+}
+
+export function cardSettlementOracleRateNumberFromE18(rateE18: bigint | null | undefined): number | null {
+  if (rateE18 == null || rateE18 <= 0n) return null
+  const value = Number(rateE18) / 1e18
+  return Number.isFinite(value) && value > 0 ? value : null
 }
 
 export function isCardSettlementOracleFresh(

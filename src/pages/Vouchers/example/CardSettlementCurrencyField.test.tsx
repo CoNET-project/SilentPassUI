@@ -22,6 +22,9 @@ it('offers the nine currencies for a new card and reports the selection', () => 
   render(<CardSettlementCurrencyField {...props} onChange={onChange} />)
   const select = screen.getByTestId('card-settlement-currency-select') as HTMLSelectElement
   expect(select.options).toHaveLength(9)
+  expect(Array.from(select.options).map((option) => option.value)).toEqual([
+    'CAD', 'USD', 'JPY', 'CNY', 'USDC', 'HKD', 'EUR', 'SGD', 'TWD',
+  ])
   expect(Array.from(select.options).some((option) => option.value === 'ETH')).toBe(false)
   fireEvent.change(select, { target: { value: 'JPY' } })
   expect(onChange).toHaveBeenCalledWith('JPY')

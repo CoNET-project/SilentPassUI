@@ -51,7 +51,7 @@ import type { BeamioLegalDocId } from '@/utils/beamioLegalDocuments';
 import { resolveBeamioEulaVariant } from '@/utils/beamioEulaDocuments';
 import PrivateKeyReveal from '@/components/Setting/PrivateKey/PrivateKey';
 import VscodeJsonBlock from '@/components/VscodeJsonBlock';
-import { getOracleCadUsdcFromConet, getCardSettlementOracleUsdcFromConet, AuthorizationSign } from '@/services/beamio';
+import { getOracleCadUsdcFromConet, getCardSettlementOracleRateE18FromConet, AuthorizationSign } from '@/services/beamio';
 import { formatAmount, displayFiatPrefixFromCode, type ICurrency } from '@/services/currency';
 import { auditLegacyCardMigration, type LegacyCardMigrationAudit } from '@/utils/legacyCardMigrationAudit';
 import contracts from '@/utils/contracts';
@@ -252,7 +252,8 @@ import {
   cardSettlementMinorDigits,
   cardSettlementCurrencyDraftValue,
   cardSettlementCurrencyFromDraft,
-  cardSettlementTopupCap,
+  cardSettlementTopupCapFromE18,
+  cardSettlementOracleRateNumberFromE18,
   formatCardSettlementAmount,
   normalizeCardSettlementAmountInput,
   getDefaultSettlementCurrency,
@@ -13986,7 +13987,7 @@ export default function MerchantOS() {
  const [activeTab, setActiveTab] = useState('Overview');
  const [oracleCadUsdc, setOracleCadUsdc] = useState<number | null>(null);
  /** CoNET oracle: 1 unit of card currency = N USDC. Isolated by ISO code; failure must not overwrite. */
- const [oracleUsdcByCardCurrency, setOracleUsdcByCardCurrency] = useState<Record<string, number>>({});
+ const [oracleRateE18ByCardCurrency, setOracleRateE18ByCardCurrency] = useState<Record<string, bigint>>({});
  const [cardSettlementOracleFetchedAt, setCardSettlementOracleFetchedAt] = useState<Record<string, number>>({});
  const [cardSettlementOracleFailed, setCardSettlementOracleFailed] = useState<Record<string, boolean>>({});
  const [cardSettlementOracleNowTick, setCardSettlementOracleNowTick] = useState(() => Date.now());
@@ -14477,20 +14478,17 @@ const cardIssuanceCouponEditingIssued = Boolean(cardIssuanceEditingCouponRow?.is
    setCardIssuanceMaxTopup(CARD_ISSUANCE_REWARDS_SETUP_AMOUNT_DEFAULT);
  }, [cardIssuanceMembershipFeeMode]);
 const cardIssuanceNewCardMaxTopupCap = useMemo(
-  () => cardSettlementTopupCap(
+  () => canSubmitCardSettlementCurrency(
     cardIssuanceSettlementCurrency,
-    cardIssuanceSettlementCurrency === 'USDC'
-      ? 1
-      : !canSubmitCardSettlementCurrency(
-          cardIssuanceSettlementCurrency,
-          cardSettlementOracleFetchedAt[cardIssuanceSettlementCurrency],
-        )
-        ? null
-        : cardIssuanceSettlementCurrency === 'CAD'
-        ? oracleUsdcByCardCurrency.CAD ?? null
-        : oracleUsdcByCardCurrency[cardIssuanceSettlementCurrency] ?? null,
-  ),
-  [cardIssuanceSettlementCurrency, cardSettlementOracleFetchedAt, oracleCadUsdc, oracleUsdcByCardCurrency, cardSettlementOracleNowTick]
+    cardSettlementOracleFetchedAt[cardIssuanceSettlementCurrency],
+    Math.max(cardSettlementOracleNowTick, Date.now()),
+  )
+    ? cardSettlementTopupCapFromE18(
+        cardIssuanceSettlementCurrency,
+        cardIssuanceSettlementCurrency === 'USDC' ? 10n ** 18n : oracleRateE18ByCardCurrency[cardIssuanceSettlementCurrency],
+      )
+    : null,
+  [cardIssuanceSettlementCurrency, cardSettlementOracleFetchedAt, oracleRateE18ByCardCurrency, cardSettlementOracleNowTick]
 );
 const cardIssuanceNewCardMinTopupFloor = useMemo(
   () => cardIssuanceMinTopupFloorForCurrency(cardIssuanceSettlementCurrency, oracleCadUsdc),
@@ -14881,7 +14879,7 @@ useEffect(() => {
        const maxN = Number.parseInt(String(prev).replace(/,/g, ''), 10);
        const amtN = Number.parseInt(amount, 10);
        if (!Number.isFinite(maxN) || (Number.isFinite(amtN) && maxN < amtN)) {
-         return String(cardIssuanceNewCardMaxTopupCap);
+         return cardIssuanceNewCardMaxTopupCap == null ? prev : String(cardIssuanceNewCardMaxTopupCap);
        }
        return prev;
      });
@@ -16200,14 +16198,21 @@ const cardIssuancePreviewLiveLogoIconClass = useMemo(
    const c = cardIssuanceCurrencyCode;
    if (c === 'USDC') return 1;
    const fetchedAt = cardSettlementOracleFetchedAt[c];
-   if (!canSubmitCardSettlementCurrency(c, fetchedAt, cardSettlementOracleNowTick)) return null;
-   if (c === 'CAD') return oracleUsdcByCardCurrency.CAD ?? null;
-   const cached = oracleUsdcByCardCurrency[c];
-   return cached != null && Number.isFinite(cached) && cached > 0 ? cached : null;
- }, [cardIssuanceCurrencyCode, cardSettlementOracleFetchedAt, oracleCadUsdc, oracleUsdcByCardCurrency, cardSettlementOracleNowTick]);
+   if (!canSubmitCardSettlementCurrency(c, fetchedAt, Math.max(cardSettlementOracleNowTick, Date.now()))) return null;
+   return cardSettlementOracleRateNumberFromE18(oracleRateE18ByCardCurrency[c]);
+ }, [cardIssuanceCurrencyCode, cardSettlementOracleFetchedAt, oracleRateE18ByCardCurrency, cardSettlementOracleNowTick]);
  const cardIssuanceMaxTopupCurrencyCap = useMemo(
-   () => cardSettlementTopupCap(cardIssuanceCurrencyCode, merchantCardOracleUsdcPerUnit),
-   [cardIssuanceCurrencyCode, merchantCardOracleUsdcPerUnit]
+   () => canSubmitCardSettlementCurrency(
+     cardIssuanceCurrencyCode,
+     cardSettlementOracleFetchedAt[cardIssuanceCurrencyCode],
+     Math.max(cardSettlementOracleNowTick, Date.now()),
+   )
+     ? cardSettlementTopupCapFromE18(
+         cardIssuanceCurrencyCode,
+         cardIssuanceCurrencyCode === 'USDC' ? 10n ** 18n : oracleRateE18ByCardCurrency[cardIssuanceCurrencyCode],
+       )
+     : null,
+   [cardIssuanceCurrencyCode, cardSettlementOracleFetchedAt, oracleRateE18ByCardCurrency, cardSettlementOracleNowTick]
  );
  const cardIssuanceMinTopupCurrencyFloor = useMemo(
    () => cardIssuanceMinTopupFloorForCurrency(cardIssuanceCurrencyCode, oracleCadUsdc),
@@ -17730,8 +17735,6 @@ const cardIssuanceEffectiveMerchantLogo = useMemo(() => {
   cardIssuanceTierRule,
   cardIssuanceCurrencyCode,
   cardIssuanceNewCardMaxTopupCap,
-  cardIssuanceSettlementCurrency,
-  cardSettlementOracleFetchedAt,
    cardIssuanceTiers,
  ]);
 
@@ -23459,6 +23462,16 @@ const handleCardIssuanceSocialExchangeImagePick: React.ChangeEventHandler<HTMLIn
      ? reconcileTierThresholdsWithMinTopup(defaultCardIssuanceTiers(), String(cardIssuanceNewCardMinTopupFloor))
       : cardIssuanceTiers);
    const membershipFeeModeForPublish = cardIssuanceRowsHaveMembershipFee(tiersRowsForPublish);
+  if (
+    (!cardIssuanceExistingCard && cardIssuanceNewCardMaxTopupCap == null) ||
+    (!membershipFeeModeForPublish && publishTopupMaxCap == null)
+  ) {
+    return publishFail(
+      cardIssuanceCurrencyCode === 'USDC'
+        ? 'Card currency is unavailable. Please retry.'
+        : 'CoNET Oracle rate is unavailable or expired. Retry before issuing this card.',
+    );
+  }
    const silentNewNonMembershipTopup =
      !cardIssuanceExistingCard &&
      !membershipFeeModeForPublish &&
@@ -23978,7 +23991,9 @@ const handleCardIssuanceSocialExchangeImagePick: React.ChangeEventHandler<HTMLIn
         setCardIssuanceMaxTopup(CARD_ISSUANCE_REWARDS_SETUP_AMOUNT_DEFAULT);
       } else if (silentNewNonMembershipTopup) {
         setCardIssuanceMinTopup(String(CARD_ISSUANCE_NEW_NON_MEMBERSHIP_SILENT_MIN_TOPUP));
-        setCardIssuanceMaxTopup(String(cardIssuanceNewCardMaxTopupCap));
+        if (cardIssuanceNewCardMaxTopupCap != null) {
+          setCardIssuanceMaxTopup(String(cardIssuanceNewCardMaxTopupCap));
+        }
       }
       const categoryIdForIndex = showCardIssuanceProgramCategory
         ? normalizeCardIssuanceCategoryId(cardIssuanceCategoryId)
@@ -28711,14 +28726,18 @@ const [memberDirectoryUserTypeDb, setMemberDirectoryUserTypeDb] = useState<Recor
    let timer: ReturnType<typeof setInterval> | undefined;
    if (c === 'USDC') return;
    const refresh = async () => {
-   const rate = await getCardSettlementOracleUsdcFromConet(c);
+   const rateE18 = await getCardSettlementOracleRateE18FromConet(c);
      if (cancelled) return;
-     if (rate != null && Number.isFinite(rate) && rate > 0) {
+   if (rateE18 != null && rateE18 > 0n) {
        const fetchedAt = Date.now();
-       setOracleUsdcByCardCurrency((prev) => ({ ...prev, [c]: rate }));
+     setOracleRateE18ByCardCurrency((prev) => ({ ...prev, [c]: rateE18 }));
        setCardSettlementOracleFetchedAt((prev) => ({ ...prev, [c]: fetchedAt }));
+     setCardSettlementOracleNowTick(fetchedAt);
        setCardSettlementOracleFailed((prev) => ({ ...prev, [c]: false }));
-       if (c === 'CAD') setOracleCadUsdc(rate);
+     if (c === 'CAD') {
+       const rate = cardSettlementOracleRateNumberFromE18(rateE18);
+       if (rate != null) setOracleCadUsdc(rate);
+     }
      } else {
        setCardSettlementOracleFailed((prev) => ({ ...prev, [c]: true }));
      }
@@ -40799,16 +40818,20 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                        setCardIssuanceSettlementCurrencyTouched(true);
                      }}
                      onRetry={() => {
-                       void getCardSettlementOracleUsdcFromConet(cardIssuanceCurrencyCode).then((rate) => {
-                         if (rate == null || !Number.isFinite(rate) || rate <= 0) {
+                       void getCardSettlementOracleRateE18FromConet(cardIssuanceCurrencyCode).then((rateE18) => {
+                         if (rateE18 == null || rateE18 <= 0n) {
                            setCardSettlementOracleFailed((prev) => ({ ...prev, [cardIssuanceCurrencyCode]: true }));
                            return;
                          }
                          const fetchedAt = Date.now();
-                         setOracleUsdcByCardCurrency((prev) => ({ ...prev, [cardIssuanceCurrencyCode]: rate }));
+                         setOracleRateE18ByCardCurrency((prev) => ({ ...prev, [cardIssuanceCurrencyCode]: rateE18 }));
                          setCardSettlementOracleFetchedAt((prev) => ({ ...prev, [cardIssuanceCurrencyCode]: fetchedAt }));
+                         setCardSettlementOracleNowTick(fetchedAt);
                          setCardSettlementOracleFailed((prev) => ({ ...prev, [cardIssuanceCurrencyCode]: false }));
-                         if (cardIssuanceCurrencyCode === 'CAD') setOracleCadUsdc(rate);
+                         if (cardIssuanceCurrencyCode === 'CAD') {
+                           const rate = cardSettlementOracleRateNumberFromE18(rateE18);
+                           if (rate != null) setOracleCadUsdc(rate);
+                         }
                        });
                      }}
                    />
@@ -41045,11 +41068,11 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                                  ref={cardIssuanceRewardsSetupAmountWheelRef}
                                  id="card-issuance-rewards-membership-fee-amount"
                                  type="number"
-                                 inputMode="decimal"
+                                 inputMode={cardSettlementMinorDigits(cardIssuanceCurrencyCode) === 0 ? 'numeric' : 'decimal'}
                                  autoComplete="off"
                                  enterKeyHint="done"
                                  min={0}
-                                 step="any"
+                                 step={cardSettlementMinorDigits(cardIssuanceCurrencyCode) === 0 ? 1 : 0.01}
                                  value={cardIssuanceRewardsSetupAmount}
                                  onKeyDown={preventNumericInputStepKeys}
                                  onKeyDownCapture={preventNumericInputStepKeys}
@@ -41438,12 +41461,12 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                                    let v = raw === '' ? NaN : Number(raw);
                                    if (!Number.isFinite(v)) {
                                      if (cardIssuanceMaxTopupCurrencyCap != null) {
-                                       setCardIssuanceMaxTopup(String(cardIssuanceMaxTopupCurrencyCap));
+                                     setCardIssuanceMaxTopup(cardIssuanceMaxTopupCurrencyCap.toFixed(cardSettlementMinorDigits(cardIssuanceCurrencyCode)));
                                      }
                                      return;
                                    }
                                    v = cardIssuanceMaxTopupCurrencyCap == null
-                                     ? v
+                                     ? Math.max(cardIssuanceMinTopupCurrencyFloor, v)
                                      : Math.min(cardIssuanceMaxTopupCurrencyCap, Math.max(cardIssuanceMinTopupCurrencyFloor, v));
                                    setCardIssuanceMaxTopup(v.toFixed(cardSettlementMinorDigits(cardIssuanceCurrencyCode)));
                                  }}
@@ -41669,12 +41692,12 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                             let v = raw === '' ? NaN : Number(raw);
                             if (!Number.isFinite(v)) {
                               if (cardIssuanceMaxTopupCurrencyCap != null) {
-                                setCardIssuanceMaxTopup(String(cardIssuanceMaxTopupCurrencyCap));
+                                setCardIssuanceMaxTopup(cardIssuanceMaxTopupCurrencyCap.toFixed(cardSettlementMinorDigits(cardIssuanceCurrencyCode)));
                               }
                               return;
                             }
                             v = cardIssuanceMaxTopupCurrencyCap == null
-                              ? v
+                              ? Math.max(cardIssuanceMinTopupCurrencyFloor, v)
                               : Math.min(cardIssuanceMaxTopupCurrencyCap, Math.max(cardIssuanceMinTopupCurrencyFloor, v));
                             setCardIssuanceMaxTopup(v.toFixed(cardSettlementMinorDigits(cardIssuanceCurrencyCode)));
                           }}
@@ -42695,9 +42718,7 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                                 onKeyDownCapture={preventNumericInputStepKeys}
                                 onWheel={preventNumericInputWheelStep}
                                 onChange={(e) => {
-                                  const normalized = normalizeCardSettlementAmountInput(e.target.value, cardIssuanceCurrencyCode);
-                                  if (normalized === null) return;
-                                  const raw = normalized;
+                                  const raw = e.target.value.replace(/,/g, '');
                                   if (raw === '') {
                                     setCardIssuanceTierEditorThreshold('');
                                     return;
@@ -42728,17 +42749,18 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                                 id="card-issuance-tier-membership-fee"
                                 ref={cardIssuanceTierEditorMembershipFeeWheelRef}
                                 type="number"
-                                inputMode="decimal"
+                                inputMode={cardSettlementMinorDigits(cardIssuanceCurrencyCode) === 0 ? 'numeric' : 'decimal'}
                                 autoComplete="off"
                                 enterKeyHint="done"
                                 min={0}
-                                step="any"
+                                step={cardSettlementMinorDigits(cardIssuanceCurrencyCode) === 0 ? 1 : 0.01}
                                 value={cardIssuanceTierEditorMembershipFee}
                                 onKeyDown={preventNumericInputStepKeys}
                                 onKeyDownCapture={preventNumericInputStepKeys}
                                 onWheel={preventNumericInputWheelStep}
                                 onChange={(e) => {
-                                  const raw = e.target.value.replace(/,/g, '');
+                                  const raw = normalizeCardSettlementAmountInput(e.target.value, cardIssuanceCurrencyCode);
+                                  if (raw === null) return;
                                   if (raw === '') {
                                     setCardIssuanceTierEditorMembershipFee('');
                                     setCardIssuanceTierEditorMembershipDurationKind(0);
@@ -43360,13 +43382,13 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                                value={cardIssuanceRewardsSetupAmount}
                                editSeed={programsOverviewMembershipFeeDisplay.feeEditSeed}
                                onChange={(v) => {
-                                 const raw = v.replace(/,/g, '');
-                                 if (raw !== '' && !/^\d*\.?\d*$/.test(raw)) return;
+                                 const raw = normalizeCardSettlementAmountInput(v, cardIssuanceCurrencyCode);
+                                 if (raw === null) return;
                                  setCardIssuanceRewardsSetupAmount(raw);
                                }}
                                onEditStart={syncMembershipFeeRewardsSetupAmountFromTier}
                                onCommit={() => commitProgramsOverviewMembershipFeeSetup()}
-                               inputMode="decimal"
+                               inputMode={cardSettlementMinorDigits(cardIssuanceCurrencyCode) === 0 ? 'numeric' : 'decimal'}
                                displayValue={programsOverviewMembershipFeeDisplay.feeDisplay}
                                displayClassName="!text-xs !font-bold !leading-tight text-[#1562f0] sm:!text-xs"
                                className="rounded-lg px-0 py-0 hover:bg-[#1562f0]/[0.06]"
@@ -44889,14 +44911,14 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                            value={cardIssuanceRewardsSetupAmount}
                            editSeed={programsOverviewMembershipFeeDisplay?.feeEditSeed}
                            onChange={(v) => {
-                             const raw = v.replace(/,/g, '');
-                             if (raw !== '' && !/^\d*\.?\d*$/.test(raw)) return;
+                             const raw = normalizeCardSettlementAmountInput(v, cardIssuanceCurrencyCode);
+                             if (raw === null) return;
                              programBasicMembershipFeeEditedRef.current = true;
                              setCardIssuanceRewardsSetupAmount(raw);
                            }}
                            onEditStart={syncMembershipFeeRewardsSetupAmountFromTier}
                            onCommit={() => commitProgramsOverviewMembershipFeeSetup()}
-                           inputMode="decimal"
+                           inputMode={cardSettlementMinorDigits(cardIssuanceCurrencyCode) === 0 ? 'numeric' : 'decimal'}
                            displayValue={programsOverviewMembershipFeeDisplay?.feeDisplay}
                            disabled={cardIssuanceMerchantTextSaving}
                            focusRingClass={bizFocusRingClass}
@@ -45758,9 +45780,7 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                               onKeyDownCapture={preventNumericInputStepKeys}
                               onWheel={preventNumericInputWheelStep}
                               onChange={(e) => {
-                                const normalized = normalizeCardSettlementAmountInput(e.target.value, cardIssuanceCurrencyCode);
-                                if (normalized === null) return;
-                                const raw = normalized;
+                                const raw = e.target.value.replace(/,/g, '');
                                 if (raw === '') {
                                   setCardIssuanceTierEditorThreshold('');
                                   return;
@@ -45786,17 +45806,18 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                             <input
                               id="programs-overview-tier-membership-fee"
                               type="number"
-                              inputMode="decimal"
+                              inputMode={cardSettlementMinorDigits(cardIssuanceCurrencyCode) === 0 ? 'numeric' : 'decimal'}
                               autoComplete="off"
                               enterKeyHint="done"
                               min={0}
-                              step="any"
+                              step={cardSettlementMinorDigits(cardIssuanceCurrencyCode) === 0 ? 1 : 0.01}
                               value={cardIssuanceTierEditorMembershipFee}
                               onKeyDown={preventNumericInputStepKeys}
                               onKeyDownCapture={preventNumericInputStepKeys}
                               onWheel={preventNumericInputWheelStep}
                               onChange={(e) => {
-                                const raw = e.target.value.replace(/,/g, '');
+                                const raw = normalizeCardSettlementAmountInput(e.target.value, cardIssuanceCurrencyCode);
+                                if (raw === null) return;
                                 if (raw === '') {
                                   setCardIssuanceTierEditorMembershipFee('');
                                   setCardIssuanceTierEditorMembershipDurationKind(0);

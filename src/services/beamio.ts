@@ -50,7 +50,7 @@ import { baseEndpoint, USDCContract_BASE } from '../utils/constants'
 import { BASE_MAINNET_FACTORIES, BEAMIO_ORACLE_CONET, CONET_ACCOUNT_REGISTRY, CONET_RPC_URL } from '@/config/chainAddresses'
 import { eip712ChainIdForBeamioUserCard, getCardFactoryGatewayForEip712 } from '@/utils/beamioUserCardChain'
 import { isRpcDegraded, reportRpcFailure, isRpcQuotaOrNetworkError } from '@/utils/rpcStatus'
-import { readCardSettlementOracleRate } from '@/utils/cardSettlementCurrency'
+import { readCardSettlementOracleRate, readCardSettlementOracleRateE18 } from '@/utils/cardSettlementCurrency'
 import { withBaseRpc } from '../utils/baseRpc'
 import {
 	isVerraBusinessProfileBusinessType,
@@ -580,6 +580,14 @@ export const getCardSettlementOracleUsdcFromConet = async (currencyCode: string)
 		const oracle = new ethers.Contract(BEAMIO_ORACLE_CONET, BEAMIO_ORACLE_ABI, conetDepinProvider)
 		const rateRaw = await oracle.getRate(currencyIndex) as bigint
 		return Number(ethers.formatUnits(rateRaw, 18))
+	})
+}
+
+/** Card Setup cap source: preserve the exact E18 uint returned by CoNET Oracle. */
+export const getCardSettlementOracleRateE18FromConet = async (currencyCode: string): Promise<bigint | null> => {
+	return readCardSettlementOracleRateE18(currencyCode, async (currencyIndex) => {
+		const oracle = new ethers.Contract(BEAMIO_ORACLE_CONET, BEAMIO_ORACLE_ABI, conetDepinProvider)
+		return await oracle.getRate(currencyIndex) as bigint
 	})
 }
 

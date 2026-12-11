@@ -7,8 +7,10 @@ import {
   cardSettlementCurrencyDraftValue,
   cardSettlementCurrencyFromDraft,
   cardSettlementTopupCap,
+  cardSettlementTopupCapFromE18,
   normalizeCardSettlementAmountInput,
   readCardSettlementOracleRate,
+  readCardSettlementOracleRateE18,
   getDefaultSettlementCurrency,
   cardSettlementAmountHasAllowedPrecision,
   normalizeCardSettlementCurrency,
@@ -67,12 +69,19 @@ describe('minor units, top-up cap, and Oracle cache policy', () => {
   })
 
   it.each([
-    ['JPY', 0.006205674675779356, 16114283],
-    ['TWD', 0.030243982135605609, 3306442],
-    ['CAD', 0.697663385788317769, 143335.6],
-    ['EUR', 1.085128558200732396, 92154.97],
-  ])('floors non-even %s cap conversion', (currency, rate, expected) => {
-    expect(cardSettlementTopupCap(currency, rate)).toBe(expected)
+    ['JPY', 6205674675779356n, 16114283],
+    ['TWD', 30243982135605609n, 3306442],
+    ['CAD', 697663385788317769n, 143335.59],
+    ['EUR', 1085128558200732396n, 92154.97],
+  ])('floors exact E18 %s cap conversion', (currency, rateE18, expected) => {
+    expect(cardSettlementTopupCapFromE18(currency, rateE18)).toBe(expected)
+  })
+
+  it('proves the CAD cap stays below the exact 100,000 USDC boundary', () => {
+    expect(14333559n * 697663385788317769n).toBeLessThanOrEqual(100_000n * 10n ** 20n)
+    expect(14333560n * 697663385788317769n).toBeGreaterThan(100_000n * 10n ** 20n)
+    expect(cardSettlementTopupCapFromE18('USDC', null)).toBe(100_000)
+    expect(cardSettlementTopupCapFromE18('CAD', 0n)).toBeNull()
   })
 
   it.each(CARD_SETTLEMENT_CURRENCIES.map(({ code }) => [code, code === 'JPY' || code === 'TWD' ? '12' : '12.34']))(
@@ -94,6 +103,7 @@ describe('minor units, top-up cap, and Oracle cache policy', () => {
     expect(canSubmitCardSettlementCurrency('USD', now - CARD_SETTLEMENT_ORACLE_TTL_MS + 1, now)).toBe(true)
     expect(canSubmitCardSettlementCurrency('USD', now - CARD_SETTLEMENT_ORACLE_TTL_MS - 1, now)).toBe(false)
     expect(canSubmitCardSettlementCurrency('USDC', undefined, now)).toBe(true)
+    expect(canSubmitCardSettlementCurrency('USD', now + 1, now)).toBe(false)
   })
 
   it('requires an Oracle read for USD and blocks stale non-USDC rates after ten minutes', async () => {
@@ -112,6 +122,24 @@ describe('minor units, top-up cap, and Oracle cache policy', () => {
       expect(canSubmitCardSettlementCurrency('USDC', undefined)).toBe(true)
       expect(await readCardSettlementOracleRate('USDC', readRate)).toBe(1)
       expect(readRate).toHaveBeenCalledTimes(1)
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  it('reads exact E18 values, rejects zero or failed reads, and is immediately fresh after success', async () => {
+    jest.useFakeTimers().setSystemTime(2_500_000)
+    try {
+      const readRate = jest.fn(async () => 697663385788317769n)
+      const rateE18 = await readCardSettlementOracleRateE18('CAD', readRate)
+      const fetchedAt = Date.now()
+      expect(rateE18).toBe(697663385788317769n)
+      expect(readRate).toHaveBeenCalledWith(0)
+      expect(canSubmitCardSettlementCurrency('CAD', fetchedAt, Math.max(fetchedAt, Date.now()))).toBe(true)
+      expect(await readCardSettlementOracleRateE18('USDC', readRate)).toBe(10n ** 18n)
+      expect(readRate).toHaveBeenCalledTimes(1)
+      expect(await readCardSettlementOracleRateE18('CAD', async () => 0n)).toBeNull()
+      expect(await readCardSettlementOracleRateE18('CAD', async () => { throw new Error('read failed') })).toBeNull()
     } finally {
       jest.useRealTimers()
     }

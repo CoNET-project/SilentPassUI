@@ -50,6 +50,7 @@ import { baseEndpoint, USDCContract_BASE } from '../utils/constants'
 import { BASE_MAINNET_FACTORIES, BEAMIO_ORACLE_CONET, CONET_ACCOUNT_REGISTRY, CONET_RPC_URL } from '@/config/chainAddresses'
 import { eip712ChainIdForBeamioUserCard, getCardFactoryGatewayForEip712 } from '@/utils/beamioUserCardChain'
 import { isRpcDegraded, reportRpcFailure, isRpcQuotaOrNetworkError } from '@/utils/rpcStatus'
+import { readCardSettlementOracleRate } from '@/utils/cardSettlementCurrency'
 import { withBaseRpc } from '../utils/baseRpc'
 import {
 	isVerraBusinessProfileBusinessType,
@@ -571,6 +572,15 @@ export const getOracleUsdcFromConet = async (currencyCode: string): Promise<numb
 	} catch {
 		return null
 	}
+}
+
+/** Card Setup settlement rate: only USDC is fixed at 1; all other currencies read CoNET Oracle by enum. */
+export const getCardSettlementOracleUsdcFromConet = async (currencyCode: string): Promise<number | null> => {
+	return readCardSettlementOracleRate(currencyCode, async (currencyIndex) => {
+		const oracle = new ethers.Contract(BEAMIO_ORACLE_CONET, BEAMIO_ORACLE_ABI, conetDepinProvider)
+		const rateRaw = await oracle.getRate(currencyIndex) as bigint
+		return Number(ethers.formatUnits(rateRaw, 18))
+	})
 }
 
 /** CAD 专用：1 CAD = X USDC。顶部 bar / Overview 仍读此 helper。 */

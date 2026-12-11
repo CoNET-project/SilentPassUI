@@ -67,7 +67,7 @@ export function CardSettlementCurrencyField({
         </select>
       )}
       <p className="text-sm leading-5 text-[#595c5e]">{existingCard ? lockedHint : defaultHint}</p>
-      {!existingCard && value !== 'USDC' && (
+      {value !== 'USDC' && (
         <p className="flex items-center gap-2 text-sm leading-5 text-[#595c5e]" role="status">
           {oracleAvailable ? null : oracleLoading ? oracleLoadingHint : oracleUnavailableHint}
           {!oracleAvailable && !oracleLoading && (

@@ -40,3 +40,19 @@ it('shows a retry action when an Oracle rate is unavailable', () => {
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
   expect(onRetry).toHaveBeenCalledTimes(1)
 })
+
+it('shows a retry action for an existing card when its Oracle rate expires', () => {
+  const onRetry = jest.fn()
+  render(
+    <CardSettlementCurrencyField
+      {...props}
+      value="USD"
+      existingCard
+      oracleAvailable={false}
+      oracleLoading={false}
+      onRetry={onRetry}
+    />,
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(onRetry).toHaveBeenCalledTimes(1)
+})

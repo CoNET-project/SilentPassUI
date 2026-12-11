@@ -23,7 +23,7 @@ export const CARD_SETTLEMENT_ORACLE_TTL_MS = 10 * 60 * 1000
 export const EURO_LEGAL_TENDER_COUNTRY_CODES = [
   'AD', 'AT', 'AX', 'BE', 'BG', 'BL', 'CY', 'DE', 'EE', 'ES', 'FI', 'FR', 'GF', 'GP', 'GR', 'HR', 'IE', 'IT',
   'LT', 'LU', 'LV', 'MC', 'ME', 'MF', 'MQ', 'MT', 'NL', 'PM', 'PT', 'RE', 'SI', 'SK', 'SM', 'TF', 'VA', 'XK',
-  'YT',
+  'YT', 'IC', 'EA', 'CP',
 ] as const
 
 /** US territories use USD; no extra non-US dollarized country is inferred as USD. */
@@ -37,6 +37,36 @@ export function normalizeCardSettlementCurrency(raw: unknown): CardSettlementCur
   if (typeof raw !== 'string') return null
   const code = raw.trim().toUpperCase()
   return CURRENCY_CODE_SET.has(code) ? (code as CardSettlementCurrency) : null
+}
+
+export function cardSettlementCurrencyDraftValue(currency: string, touched: boolean): CardSettlementCurrency | undefined {
+  return touched ? normalizeCardSettlementCurrency(currency) ?? undefined : undefined
+}
+
+export function cardSettlementCurrencyFromDraft(currency: unknown): CardSettlementCurrency | null {
+  return normalizeCardSettlementCurrency(currency)
+}
+
+function normalizeCardSettlementCurrencyCode(currency: string): CardSettlementCurrency | null {
+  return normalizeCardSettlementCurrency(currency)
+}
+
+/** Read a settlement rate by contract enum. USDC alone is the no-Oracle 1:1 exception. */
+export async function readCardSettlementOracleRate(
+  currencyRaw: string,
+  readRateByEnum: (contractIndex: number) => Promise<number>,
+): Promise<number | null> {
+  const currency = normalizeCardSettlementCurrencyCode(currencyRaw)
+  if (!currency) return null
+  if (currency === 'USDC') return 1
+  const item = CARD_SETTLEMENT_CURRENCIES.find((candidate) => candidate.code === currency)
+  if (!item) return null
+  try {
+    const rate = await readRateByEnum(item.contractIndex)
+    return Number.isFinite(rate) && rate > 0 ? rate : null
+  } catch {
+    return null
+  }
 }
 
 export function getDefaultSettlementCurrency(countryRaw: string | null | undefined): CardSettlementCurrency {
@@ -53,16 +83,19 @@ export function getDefaultSettlementCurrency(countryRaw: string | null | undefin
 }
 
 export function cardSettlementMinorDigits(currency: string): 0 | 2 {
-  return currency === 'JPY' || currency === 'TWD' ? 0 : 2
+  const code = normalizeCardSettlementCurrencyCode(currency)
+  return code === 'JPY' || code === 'TWD' ? 0 : 2
 }
 
 export function cardSettlementAmountHasAllowedPrecision(raw: string, currency: string): boolean {
+  if (!normalizeCardSettlementCurrencyCode(currency)) return false
   const digits = cardSettlementMinorDigits(currency)
   const escaped = digits === 0 ? /^\d+$/ : /^\d+(?:\.\d{1,2})?$/
   return escaped.test(raw.trim())
 }
 
 export function normalizeCardSettlementAmountInput(raw: string, currency: string): string | null {
+  if (!normalizeCardSettlementCurrencyCode(currency)) return null
   const trimmed = raw.replace(/,/g, '').trim()
   if (!trimmed) return ''
   const digits = cardSettlementMinorDigits(currency)
@@ -71,13 +104,20 @@ export function normalizeCardSettlementAmountInput(raw: string, currency: string
   return trimmed.startsWith('.') ? `0${trimmed}` : trimmed
 }
 
-export function cardSettlementCurrencySymbol(currency: string): string {
-  return CARD_SETTLEMENT_CURRENCIES.find((item) => item.code === currency)?.symbol ?? currency
+export function formatCardSettlementAmount(amount: number, currency: string): string {
+  if (!Number.isFinite(amount)) return ''
+  const digits = cardSettlementMinorDigits(currency)
+  return amount.toLocaleString('en-US', {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })
 }
 
 /** CoNET Oracle rate convention: 1 unit of this currency equals `rate` USDC. */
 export function cardSettlementTopupCap(currency: string, oracleUsdcPerUnit: number | null | undefined): number | null {
-  if (currency === 'USDC') return 100_000
+  const code = normalizeCardSettlementCurrencyCode(currency)
+  if (!code) return null
+  if (code === 'USDC') return 100_000
   if (!Number.isFinite(oracleUsdcPerUnit) || !oracleUsdcPerUnit || oracleUsdcPerUnit <= 0) return null
   const scale = 10 ** cardSettlementMinorDigits(currency)
   return Math.floor((100_000 / oracleUsdcPerUnit) * scale) / scale
@@ -88,7 +128,14 @@ export function isCardSettlementOracleFresh(
   fetchedAt: number | null | undefined,
   now = Date.now(),
 ): boolean {
-  return currency === 'USDC' || (typeof fetchedAt === 'number' && now - fetchedAt <= CARD_SETTLEMENT_ORACLE_TTL_MS)
+  const code = normalizeCardSettlementCurrencyCode(currency)
+  return code === 'USDC' || (
+    code != null &&
+    typeof fetchedAt === 'number' &&
+    Number.isFinite(fetchedAt) &&
+    now >= fetchedAt &&
+    now - fetchedAt <= CARD_SETTLEMENT_ORACLE_TTL_MS
+  )
 }
 
 /** On Oracle outage after the cache expires, USDC remains submittable; other currencies are held. */

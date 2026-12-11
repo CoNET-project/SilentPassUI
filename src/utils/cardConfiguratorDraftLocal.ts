@@ -4,6 +4,7 @@
  */
 
 import { normalizeCardPreviewLogoDisplayTier, type CardPreviewLogoDisplayTier } from '@/utils/cardPreviewLogoDisplayTier'
+import { normalizeCardSettlementCurrency, type CardSettlementCurrency } from '@/utils/cardSettlementCurrency'
 
 const STORAGE_PREFIX = 'verra_card_configurator_draft_v1:'
 
@@ -56,6 +57,8 @@ export type CardConfiguratorDraftUnifiedRewardTopupV1 = {
 
 export type CardConfiguratorDraftV1 = {
   version: 1
+  /** New card setup selection; absent in older drafts and resolved from the merchant country. */
+  settlementCurrency?: CardSettlementCurrency
   programName?: string
   currencySymbol?: string
   storeDisplayName?: string
@@ -277,6 +280,7 @@ export function loadCardConfiguratorDraftForEoa(eoaLower: string): CardConfigura
 
     const draft: CardConfiguratorDraftV1 = {
       version: 1,
+      settlementCurrency: normalizeCardSettlementCurrency(p.settlementCurrency) ?? undefined,
       programName: typeof p.programName === 'string' ? p.programName : undefined,
       currencySymbol: typeof p.currencySymbol === 'string' ? p.currencySymbol : undefined,
       storeDisplayName: typeof p.storeDisplayName === 'string' ? p.storeDisplayName : undefined,
@@ -332,6 +336,7 @@ export function patchCardConfiguratorDraftForEoa(
   const rest: Omit<CardConfiguratorDraftV1, 'version' | 'updatedAt'> = prev
     ? {
         programName: prev.programName,
+        settlementCurrency: prev.settlementCurrency,
         currencySymbol: prev.currencySymbol,
         storeDisplayName: prev.storeDisplayName,
         bonusRules: prev.bonusRules,

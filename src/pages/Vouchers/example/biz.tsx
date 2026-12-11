@@ -12,6 +12,7 @@ import React, {
 import { motion, LayoutGroup, AnimatePresence } from 'framer-motion';
 import { IpfsImg } from '@/components/IpfsImg';
 import MerchantCardStripePanel from '@/components/MerchantCardStripePanel';
+import { CardSettlementCurrencyField } from '@/pages/Vouchers/example/CardSettlementCurrencyField';
 import { BeamioCircularBackButton } from '@/components/BeamioCircularBackButton';
 import type { LucideIcon } from 'lucide-react';
 import { ethers } from 'ethers';
@@ -244,6 +245,17 @@ import {
   loadCardConfiguratorDraftForEoa,
   saveCardConfiguratorDraftForEoa,
 } from '@/utils/cardConfiguratorDraftLocal';
+import {
+  CARD_SETTLEMENT_ORACLE_TTL_MS,
+  cardSettlementAmountHasAllowedPrecision,
+  canSubmitCardSettlementCurrency,
+  cardSettlementMinorDigits,
+  cardSettlementTopupCap,
+  normalizeCardSettlementAmountInput,
+  getDefaultSettlementCurrency,
+  normalizeCardSettlementCurrency,
+  type CardSettlementCurrency,
+} from '@/utils/cardSettlementCurrency';
 import {
   loadOnboardingCardSetupAssetsRecord,
   ONBOARDING_CARD_SETUP_EVENT,
@@ -11204,16 +11216,15 @@ function renderSmartReceiptLedgerAlignedPrimaryCard(a: SmartReceiptLedgerAligned
   );
 }
 
-/** Fixed to `BeamioCurrency.CurrencyType.CAD` (enum index 0). See `src/BeamioUserCard/BeamioCurrency.sol`. */
-const CARD_ISSUANCE_BEAMIO_CURRENCY = 'CAD' as const;
+/** Legacy fallback for old metadata paths; new issuance uses the country default or merchant selection. */
+const CARD_ISSUANCE_BEAMIO_CURRENCY = 'USD' as const;
 /** Minimum reload floor expressed in USDC; UI converts it to the card currency. `0` = no floor (min top-up may be 0). */
 const CARD_ISSUANCE_MIN_TOPUP_USDC_MIN = 0;
 /** Maximum reload cap expressed in USDC; UI converts it to the card currency. */
-const CARD_ISSUANCE_MAX_TOPUP_MAX = 50000;
+const CARD_ISSUANCE_MAX_TOPUP_MAX = 100000;
 /** New non-membership cards: silent min top-up written to metadata (not shown on issue UI). */
 const CARD_ISSUANCE_NEW_NON_MEMBERSHIP_SILENT_MIN_TOPUP = 1;
 /** New non-membership cards: silent max top-up written to metadata (not shown on issue UI). */
-const CARD_ISSUANCE_NEW_NON_MEMBERSHIP_SILENT_MAX_TOPUP = CARD_ISSUANCE_MAX_TOPUP_MAX;
 /** Default maximum top-up (whole dollars only, no decimals). */
 const CARD_ISSUANCE_MAX_TOPUP_DEFAULT = CARD_ISSUANCE_MAX_TOPUP_MAX;
 /** Default minimum top-up (whole dollars only, no decimals). */
@@ -11494,31 +11505,6 @@ function cardIssuanceUnitNameFromOnboarding(eoa: string, sidebarName: string): s
     if (fromEoa) return fromEoa;
   }
   return (loadSessionOnboardingBusinessDraft()?.storeName ?? '').trim();
-}
-
-function cardIssuanceMaxTopupCapForCurrency(
-  currencyRaw: string | undefined | null,
-  oracleUsdcPerCad: number | null | undefined
-): number {
-  const c = (currencyRaw ?? CARD_ISSUANCE_BEAMIO_CURRENCY).trim().toUpperCase();
-  if (c === 'CAD') {
-    const rate =
-      Number.isFinite(oracleUsdcPerCad ?? NaN) && (oracleUsdcPerCad ?? 0) > 0
-        ? Number(oracleUsdcPerCad)
-        : ORACLE_CAD_USDC_FALLBACK;
-    return Math.max(cardIssuanceMinTopupFloorForCurrency(c, oracleUsdcPerCad), Math.floor(CARD_ISSUANCE_MAX_TOPUP_MAX / rate));
-  }
-  return CARD_ISSUANCE_MAX_TOPUP_MAX;
-}
-
-/** Matches x402sdk `createCardTopupLimitMaxUnitsForCurrency` (fixed 0.740 CAD oracle for createCard precheck). */
-function cardIssuanceServerTopupLimitMaxForCurrency(currencyRaw: string | undefined | null): number {
-  return cardIssuanceMaxTopupCapForCurrency(currencyRaw, ORACLE_CAD_USDC_FALLBACK);
-}
-
-/** Matches x402sdk `createCardTopupLimitMinUnitsForCurrency` (fixed 0.740 CAD oracle for createCard precheck). */
-function cardIssuanceServerTopupLimitMinForCurrency(currencyRaw: string | undefined | null): number {
-  return cardIssuanceMinTopupFloorForCurrency(currencyRaw, ORACLE_CAD_USDC_FALLBACK);
 }
 
 function cardIssuanceMinTopupFloorForCurrency(
@@ -13003,11 +12989,11 @@ function getCardIssuanceRewardTierEditorSubtitle(): Record<CardIssuanceTierRule,
 }
 
 /** Tier editor threshold field label — matches Loyalty Rule Type semantics. */
-function getCardIssuanceTierThresholdLabel(): Record<CardIssuanceTierRule, string> {
+function getCardIssuanceTierThresholdLabel(currency = 'CAD'): Record<CardIssuanceTierRule, string> {
   return {
-    single: tu('programs_tier_threshold_single'),
-    cumulative: tu('programs_tier_threshold_cumulative'),
-    balance: tu('programs_tier_threshold_balance'),
+    single: tu('programs_tier_threshold_single', { currency }),
+    cumulative: tu('programs_tier_threshold_cumulative', { currency }),
+    balance: tu('programs_tier_threshold_balance', { currency }),
   };
 }
 
@@ -13998,6 +13984,10 @@ export default function MerchantOS() {
  const [oracleCadUsdc, setOracleCadUsdc] = useState<number | null>(null);
  /** CoNET oracle: 1 unit of card currency = N USDC. Isolated by ISO code; failure must not overwrite. */
  const [oracleUsdcByCardCurrency, setOracleUsdcByCardCurrency] = useState<Record<string, number>>({});
+ const [cardSettlementOracleFetchedAt, setCardSettlementOracleFetchedAt] = useState<Record<string, number>>({});
+ const [cardSettlementOracleFailed, setCardSettlementOracleFailed] = useState<Record<string, boolean>>({});
+ const [cardIssuanceSettlementCurrency, setCardIssuanceSettlementCurrency] = useState<CardSettlementCurrency>('USD');
+ const [cardIssuanceSettlementCurrencyTouched, setCardIssuanceSettlementCurrencyTouched] = useState(false);
  /** Bumps when Lite onboarding form saves so `hasVerraLiteBusinessRequiredFields` is re-evaluated. */
  const [liteBusinessFormRevision, setLiteBusinessFormRevision] = useState(0);
  const [liteChainAckRevision, setLiteChainAckRevision] = useState(0);
@@ -14473,27 +14463,30 @@ const cardIssuanceCouponEditingIssued = Boolean(cardIssuanceEditingCouponRow?.is
    () => cardIssuanceRowsHaveMembershipFee(cardIssuanceTiers),
    [cardIssuanceTiers]
  );
-const cardIssuanceTierThresholdLabel = useMemo(() => {
-  if (cardIssuanceTierRule === 'cumulative') {
-    return tu('programs_tier_threshold_cumulative');
-  }
-  if (cardIssuanceTierRule === 'balance') {
-    return tu('programs_tier_threshold_balance');
-  }
-  return tu('programs_tier_threshold_single');
-}, [cardIssuanceTierRule, tu]);
  useEffect(() => {
    if (!cardIssuanceMembershipFeeMode) return;
    setCardIssuanceMinTopup(CARD_ISSUANCE_REWARDS_SETUP_AMOUNT_DEFAULT);
    setCardIssuanceMaxTopup(CARD_ISSUANCE_REWARDS_SETUP_AMOUNT_DEFAULT);
  }, [cardIssuanceMembershipFeeMode]);
 const cardIssuanceNewCardMaxTopupCap = useMemo(
-  () => cardIssuanceServerTopupLimitMaxForCurrency(CARD_ISSUANCE_BEAMIO_CURRENCY),
-  []
+  () => cardSettlementTopupCap(
+    cardIssuanceSettlementCurrency,
+    cardIssuanceSettlementCurrency === 'USDC'
+      ? 1
+      : !canSubmitCardSettlementCurrency(
+          cardIssuanceSettlementCurrency,
+          cardSettlementOracleFetchedAt[cardIssuanceSettlementCurrency],
+        )
+        ? null
+        : cardIssuanceSettlementCurrency === 'CAD'
+        ? oracleCadUsdc
+        : oracleUsdcByCardCurrency[cardIssuanceSettlementCurrency] ?? null,
+  ) ?? 0,
+  [cardIssuanceSettlementCurrency, cardSettlementOracleFetchedAt, oracleCadUsdc, oracleUsdcByCardCurrency]
 );
 const cardIssuanceNewCardMinTopupFloor = useMemo(
-  () => cardIssuanceServerTopupLimitMinForCurrency(CARD_ISSUANCE_BEAMIO_CURRENCY),
-  []
+  () => cardIssuanceMinTopupFloorForCurrency(cardIssuanceSettlementCurrency, oracleCadUsdc),
+  [cardIssuanceSettlementCurrency, oracleCadUsdc]
 );
  const setCardIssuanceTiers = useCallback((updater: SetStateAction<CardIssuanceTierRow[]>) => {
    setTiersByLoyaltyRule((prev) => {
@@ -14913,6 +14906,10 @@ useEffect(() => {
    const raw = (profiles?.[0]?.keyID ?? myAddress ?? '').trim().toLowerCase();
    return raw && ethers.isAddress(raw) ? raw : '';
  }, [profiles?.[0]?.keyID, myAddress]);
+
+ useEffect(() => {
+   setCardIssuanceSettlementCurrencyTouched(false);
+ }, [cardConfiguratorDraftEoaKey]);
 
  useEffect(() => {
    if (typeof window === 'undefined') return;
@@ -16173,25 +16170,36 @@ const cardIssuancePreviewLiveLogoIconClass = useMemo(
  const cardIssuanceDisplayMoneyPrefix = useMemo(
    () =>
      displayFiatPrefixFromCode(
-       cardIssuanceExistingCard?.userCard?.currency,
-       CARD_ISSUANCE_BEAMIO_CURRENCY as ICurrency
+       cardIssuanceExistingCard?.userCard?.currency ?? cardIssuanceSettlementCurrency,
+       cardIssuanceSettlementCurrency as ICurrency
      ),
-   [cardIssuanceExistingCard?.userCard?.currency]
+   [cardIssuanceExistingCard?.userCard?.currency, cardIssuanceSettlementCurrency]
  );
  const cardIssuanceCurrencyCode = useMemo(
-   () => (cardIssuanceExistingCard?.userCard?.currency ?? CARD_ISSUANCE_BEAMIO_CURRENCY).trim().toUpperCase(),
-   [cardIssuanceExistingCard?.userCard?.currency]
+   () => (cardIssuanceExistingCard?.userCard?.currency ?? cardIssuanceSettlementCurrency).trim().toUpperCase(),
+   [cardIssuanceExistingCard?.userCard?.currency, cardIssuanceSettlementCurrency]
  );
+ const cardIssuanceTierThresholdLabel = useMemo(() => {
+   if (cardIssuanceTierRule === 'cumulative') {
+     return tu('programs_tier_threshold_cumulative', { currency: cardIssuanceCurrencyCode });
+   }
+   if (cardIssuanceTierRule === 'balance') {
+     return tu('programs_tier_threshold_balance', { currency: cardIssuanceCurrencyCode });
+   }
+   return tu('programs_tier_threshold_single', { currency: cardIssuanceCurrencyCode });
+ }, [cardIssuanceTierRule, cardIssuanceCurrencyCode, tu]);
  const merchantCardOracleUsdcPerUnit = useMemo(() => {
    const c = cardIssuanceCurrencyCode;
-   if (c === 'USD' || c === 'USDC') return 1;
-   if (c === 'CAD') return oracleCadUsdc;
+   if (c === 'USDC') return 1;
+   const fetchedAt = cardSettlementOracleFetchedAt[c];
+   if (!canSubmitCardSettlementCurrency(c, fetchedAt)) return null;
+   if (c === 'CAD' && oracleCadUsdc != null) return oracleCadUsdc;
    const cached = oracleUsdcByCardCurrency[c];
    return cached != null && Number.isFinite(cached) && cached > 0 ? cached : null;
- }, [cardIssuanceCurrencyCode, oracleCadUsdc, oracleUsdcByCardCurrency]);
+ }, [cardIssuanceCurrencyCode, cardSettlementOracleFetchedAt, oracleCadUsdc, oracleUsdcByCardCurrency]);
  const cardIssuanceMaxTopupCurrencyCap = useMemo(
-   () => cardIssuanceMaxTopupCapForCurrency(cardIssuanceCurrencyCode, oracleCadUsdc),
-   [cardIssuanceCurrencyCode, oracleCadUsdc]
+   () => cardSettlementTopupCap(cardIssuanceCurrencyCode, merchantCardOracleUsdcPerUnit) ?? 0,
+   [cardIssuanceCurrencyCode, merchantCardOracleUsdcPerUnit]
  );
  const cardIssuanceMinTopupCurrencyFloor = useMemo(
    () => cardIssuanceMinTopupFloorForCurrency(cardIssuanceCurrencyCode, oracleCadUsdc),
@@ -16206,8 +16214,10 @@ const cardIssuancePreviewLiveLogoIconClass = useMemo(
  );
  const cardIssuanceMaxTopupCapLabel = useMemo(
    () =>
-     `${cardIssuanceDisplayMoneyPrefix}${cardIssuanceMaxTopupCurrencyCap.toLocaleString('en-US')} (${CARD_ISSUANCE_MAX_TOPUP_MAX.toLocaleString('en-US')} USDC equivalent)`,
-   [cardIssuanceDisplayMoneyPrefix, cardIssuanceMaxTopupCurrencyCap]
+     merchantCardOracleUsdcPerUnit == null
+       ? 'Oracle rate unavailable; retry before issuing this card.'
+       : `${cardIssuanceDisplayMoneyPrefix}${cardIssuanceMaxTopupCurrencyCap.toLocaleString('en-US')} (${CARD_ISSUANCE_MAX_TOPUP_MAX.toLocaleString('en-US')} USDC equivalent)`,
+   [cardIssuanceDisplayMoneyPrefix, cardIssuanceMaxTopupCurrencyCap, merchantCardOracleUsdcPerUnit]
  );
 
  const programsOverviewDisplayName = useMemo(() => {
@@ -16228,6 +16238,7 @@ const cardIssuancePreviewLiveLogoIconClass = useMemo(
    cardIssuancePreviewProgram,
    cardIssuanceStoreDisplayName,
    cardIssuanceProgramName,
+   cardIssuanceSettlementCurrency,
  ]);
 
  useLayoutEffect(() => {
@@ -17246,7 +17257,7 @@ const cardIssuanceEffectiveMerchantLogo = useMemo(() => {
    const thr = top.threshold.replace(/,/g, '').trim();
    const name = top.name.trim();
    if (thr) {
-     return `${name} · ${thr}+ ${CARD_ISSUANCE_BEAMIO_CURRENCY}`;
+     return `${name} · ${thr}+ ${cardIssuanceCurrencyCode}`;
    }
    return `${name} · Member benefits`;
  }, [cardIssuanceTiers, cardIssuanceCurrencySymbol]);
@@ -17584,7 +17595,7 @@ const cardIssuanceEffectiveMerchantLogo = useMemo(() => {
  const programsOverviewReloadLimitsDisplay = useMemo(() => {
    const prefix = displayFiatPrefixFromCode(
      cardIssuanceExistingCard?.userCard?.currency,
-     CARD_ISSUANCE_BEAMIO_CURRENCY as ICurrency
+     cardIssuanceCurrencyCode as ICurrency
    );
 
    const formatAmount = (n: number | null): string => {
@@ -17636,7 +17647,7 @@ const cardIssuanceEffectiveMerchantLogo = useMemo(() => {
     return '';
   }
   if (!cardIssuanceExistingCard) {
-    const silentMax = CARD_ISSUANCE_NEW_NON_MEMBERSHIP_SILENT_MAX_TOPUP;
+    const silentMax = cardIssuanceNewCardMaxTopupCap;
     const tierThresholdBoundedByMaxTopup = cardIssuanceTierRule !== 'cumulative';
     if (tierThresholdBoundedByMaxTopup) {
       for (const row of cardIssuanceTiers) {
@@ -17648,7 +17659,7 @@ const cardIssuanceEffectiveMerchantLogo = useMemo(() => {
         const tFloat = parseFloat(tr);
         if (!Number.isFinite(tInt) || !Number.isFinite(tFloat) || tFloat !== tInt) continue;
         if (tInt > silentMax) {
-          return `Tier "${tierName}": threshold cannot exceed maximum top-up (${silentMax} ${CARD_ISSUANCE_BEAMIO_CURRENCY}).`;
+          return `Tier "${tierName}": threshold cannot exceed maximum top-up (${silentMax} ${cardIssuanceCurrencyCode}).`;
         }
       }
     }
@@ -17658,8 +17669,8 @@ const cardIssuanceEffectiveMerchantLogo = useMemo(() => {
    const metaCap = cardIssuanceExistingCard?.meta?.maximumTopupCad;
    const maxRaw = cardIssuanceMaxTopup.replace(/,/g, '').trim();
    const minRaw = cardIssuanceMinTopup.replace(/,/g, '').trim();
-   const formMaxN = maxRaw === '' ? NaN : Number.parseInt(maxRaw, 10);
-   const formMinN = minRaw === '' ? NaN : Number.parseInt(minRaw, 10);
+   const formMaxN = maxRaw === '' ? NaN : Number(maxRaw);
+   const formMinN = minRaw === '' ? NaN : Number(minRaw);
   if (Number.isFinite(formMinN) && formMinN < cardIssuanceMinTopupCurrencyFloor) {
     return `Minimum top-up must be at least ${cardIssuanceMinTopupFloorLabel}.`;
   }
@@ -17671,10 +17682,10 @@ const cardIssuanceEffectiveMerchantLogo = useMemo(() => {
   }
    if (metaCap != null && Number.isFinite(metaCap)) {
      if (Number.isFinite(formMaxN) && formMaxN > metaCap) {
-       return `Maximum top-up cannot exceed ${metaCap} ${CARD_ISSUANCE_BEAMIO_CURRENCY} (program limit from card metadata).`;
+       return `Maximum top-up cannot exceed ${metaCap} ${cardIssuanceCurrencyCode} (program limit from card metadata).`;
      }
      if (Number.isFinite(formMinN) && formMinN > metaCap) {
-       return `Minimum top-up cannot exceed ${metaCap} ${CARD_ISSUANCE_BEAMIO_CURRENCY} (program limit from card metadata).`;
+       return `Minimum top-up cannot exceed ${metaCap} ${cardIssuanceCurrencyCode} (program limit from card metadata).`;
      }
    }
   if (tierThresholdBoundedByMaxTopup && Number.isFinite(formMaxN)) {
@@ -17687,10 +17698,10 @@ const cardIssuanceEffectiveMerchantLogo = useMemo(() => {
        const tFloat = parseFloat(tr);
        if (!Number.isFinite(tInt) || !Number.isFinite(tFloat) || tFloat !== tInt) continue;
        if (metaCap != null && Number.isFinite(metaCap) && tInt > metaCap) {
-         return `Tier "${tierName}": threshold cannot exceed ${metaCap} ${CARD_ISSUANCE_BEAMIO_CURRENCY} (maximum top-up from card metadata).`;
+         return `Tier "${tierName}": threshold cannot exceed ${metaCap} ${cardIssuanceCurrencyCode} (maximum top-up from card metadata).`;
        }
        if (tInt > formMaxN) {
-         return `Tier "${tierName}": threshold cannot exceed maximum top-up (${formMaxN} ${CARD_ISSUANCE_BEAMIO_CURRENCY}).`;
+         return `Tier "${tierName}": threshold cannot exceed maximum top-up (${formMaxN} ${cardIssuanceCurrencyCode}).`;
        }
      }
    }
@@ -20947,7 +20958,7 @@ const membershipFeeTierListItems = useMemo((): MembershipFeeTierListItem[] => {
       name: (row.name || '').trim() || (isBase ? 'Base' : 'Higher Membership'),
       feeLabel: hasFee || freeClaim
         ? `${cardIssuanceDisplayMoneyPrefix}${hasFee ? String(row.membershipFee).trim() : '0'}`
-        : `${tu(getCardIssuanceTierThresholdLabel()[programsOverviewTierRuleKey])}: ${row.threshold || '0'} · ${tu('programs_membership_fee_tier_discount_off', { percent: row.discountPercent || '0' })}`,
+        : `${getCardIssuanceTierThresholdLabel(cardIssuanceCurrencyCode)[programsOverviewTierRuleKey]}: ${row.threshold || '0'} · ${tu('programs_membership_fee_tier_discount_off', { percent: row.discountPercent || '0' })}`,
       durationLabel: cardIssuanceMembershipFeeMode && durationTu ? tu(durationTu) : '',
       isBase,
       color: normalizeMembershipFeeTierHexColor(row.backgroundColor || '#1562F0'),
@@ -23408,14 +23419,26 @@ const handleCardIssuanceSocialExchangeImagePick: React.ChangeEventHandler<HTMLIn
    if (!metaName) {
      return publishFail('Card name is required.');
    }
+  const selectedNewCardCurrency = normalizeCardSettlementCurrency(cardIssuanceCurrencyCode);
+  if (!cardIssuanceExistingCard && !selectedNewCardCurrency) {
+    return publishFail('Unsupported card currency. Select one of the supported currencies and retry.');
+  }
    const useQuickDefaultRewardsNewCard =
      !cardIssuanceExistingCard && cardIssuanceRewardsPreset === 'default';
-  const publishTopupMaxCap = cardIssuanceExistingCard
-    ? cardIssuanceMaxTopupCurrencyCap
-    : cardIssuanceServerTopupLimitMaxForCurrency(CARD_ISSUANCE_BEAMIO_CURRENCY);
+  const publishTopupMaxCap = cardIssuanceMaxTopupCurrencyCap;
   const publishTopupMinFloor = cardIssuanceExistingCard
     ? cardIssuanceMinTopupCurrencyFloor
-    : cardIssuanceServerTopupLimitMinForCurrency(CARD_ISSUANCE_BEAMIO_CURRENCY);
+    : cardIssuanceNewCardMinTopupFloor;
+  if (!canSubmitCardSettlementCurrency(
+    cardIssuanceCurrencyCode,
+    cardSettlementOracleFetchedAt[cardIssuanceCurrencyCode],
+  )) {
+    return publishFail(
+      cardIssuanceCurrencyCode === 'USDC'
+        ? 'Card currency is unavailable. Please retry.'
+        : 'CoNET Oracle rate is unavailable or expired. Retry before issuing this card.',
+    );
+  }
   const tiersRowsForPublish = opts?.tiersOverride ??
     (useQuickDefaultRewardsNewCard
      ? reconcileTierThresholdsWithMinTopup(defaultCardIssuanceTiers(), String(cardIssuanceNewCardMinTopupFloor))
@@ -23494,7 +23517,7 @@ const handleCardIssuanceSocialExchangeImagePick: React.ChangeEventHandler<HTMLIn
      ? resolvedMembershipFeeTopupN
      : silentNewNonMembershipTopup
        ? CARD_ISSUANCE_NEW_NON_MEMBERSHIP_SILENT_MIN_TOPUP
-       : Number.parseInt(minTopupRaw, 10);
+       : Number(minTopupRaw);
    const minTopupAsFloat = membershipFeeModeForPublish
      ? resolvedMembershipFeeTopupN
      : silentNewNonMembershipTopup
@@ -23505,12 +23528,13 @@ const handleCardIssuanceSocialExchangeImagePick: React.ChangeEventHandler<HTMLIn
      !silentNewNonMembershipTopup &&
      (!Number.isFinite(minTopupAsFloat) ||
        !Number.isFinite(minTopupN) ||
-       minTopupAsFloat !== minTopupN)
+       minTopupAsFloat !== minTopupN ||
+       !cardSettlementAmountHasAllowedPrecision(minTopupRaw, cardIssuanceCurrencyCode))
    ) {
-     return publishFail('Minimum top-up must be a whole number (no decimals).');
+       return publishFail(`Minimum top-up supports at most ${cardSettlementMinorDigits(cardIssuanceCurrencyCode)} decimal places.`);
    }
    const maxTopupRaw = silentNewNonMembershipTopup
-     ? String(CARD_ISSUANCE_NEW_NON_MEMBERSHIP_SILENT_MAX_TOPUP)
+     ? String(cardIssuanceNewCardMaxTopupCap)
      : (
     opts?.maxTopupOverride ??
     (metadataOnlyExistingCard && cardIssuanceExistingCard?.meta?.maximumTopupCad != null
@@ -23525,12 +23549,12 @@ const handleCardIssuanceSocialExchangeImagePick: React.ChangeEventHandler<HTMLIn
    const maxTopupN = membershipFeeModeForPublish
      ? resolvedMembershipFeeTopupN
      : silentNewNonMembershipTopup
-       ? CARD_ISSUANCE_NEW_NON_MEMBERSHIP_SILENT_MAX_TOPUP
-       : Number.parseInt(maxTopupRaw, 10);
+       ? cardIssuanceNewCardMaxTopupCap
+       : Number(maxTopupRaw);
    const maxTopupAsFloat = membershipFeeModeForPublish
      ? resolvedMembershipFeeTopupN
      : silentNewNonMembershipTopup
-       ? CARD_ISSUANCE_NEW_NON_MEMBERSHIP_SILENT_MAX_TOPUP
+     ? cardIssuanceNewCardMaxTopupCap
        : parseFloat(maxTopupRaw);
   if (!membershipFeeModeForPublish && minTopupN < publishTopupMinFloor) {
      return publishFail(
@@ -23543,9 +23567,10 @@ const handleCardIssuanceSocialExchangeImagePick: React.ChangeEventHandler<HTMLIn
      !membershipFeeModeForPublish &&
      (!Number.isFinite(maxTopupAsFloat) ||
        !Number.isFinite(maxTopupN) ||
-       maxTopupAsFloat !== maxTopupN)
+       maxTopupAsFloat !== maxTopupN ||
+       !cardSettlementAmountHasAllowedPrecision(maxTopupRaw, cardIssuanceCurrencyCode))
    ) {
-     return publishFail('Maximum top-up must be a whole number (no decimals).');
+     return publishFail(`Maximum top-up supports at most ${cardSettlementMinorDigits(cardIssuanceCurrencyCode)} decimal places.`);
    }
   if (!membershipFeeModeForPublish && maxTopupN > publishTopupMaxCap) {
      return publishFail(
@@ -23575,12 +23600,12 @@ const handleCardIssuanceSocialExchangeImagePick: React.ChangeEventHandler<HTMLIn
    ) {
      if (maxTopupN > metadataMaxTopupCap) {
        return publishFail(
-         `Maximum top-up cannot exceed ${metadataMaxTopupCap} ${CARD_ISSUANCE_BEAMIO_CURRENCY} (program limit from card metadata).`
+       `Maximum top-up cannot exceed ${metadataMaxTopupCap} ${cardIssuanceCurrencyCode} (program limit from card metadata).`
        );
      }
      if (minTopupN > metadataMaxTopupCap) {
        return publishFail(
-         `Minimum top-up cannot exceed ${metadataMaxTopupCap} ${CARD_ISSUANCE_BEAMIO_CURRENCY} (program limit from card metadata).`
+       `Minimum top-up cannot exceed ${metadataMaxTopupCap} ${cardIssuanceCurrencyCode} (program limit from card metadata).`
        );
      }
    }
@@ -23595,7 +23620,7 @@ const handleCardIssuanceSocialExchangeImagePick: React.ChangeEventHandler<HTMLIn
      if (!Number.isFinite(tFloat) || !Number.isFinite(tInt) || tFloat !== tInt) continue;
     if (tierThresholdBoundedByMaxTopup && tInt > maxTopupN) {
        return publishFail(
-         `Tier "${tierName}": threshold cannot exceed maximum top-up (${maxTopupN} ${CARD_ISSUANCE_BEAMIO_CURRENCY}).`
+         `Tier "${tierName}": threshold cannot exceed maximum top-up (${maxTopupN} ${cardIssuanceCurrencyCode}).`
        );
      }
     if (
@@ -23605,7 +23630,7 @@ const handleCardIssuanceSocialExchangeImagePick: React.ChangeEventHandler<HTMLIn
       tInt > metadataMaxTopupCap
     ) {
        return publishFail(
-         `Tier "${tierName}": threshold cannot exceed ${metadataMaxTopupCap} ${CARD_ISSUANCE_BEAMIO_CURRENCY} (maximum top-up from card metadata).`
+         `Tier "${tierName}": threshold cannot exceed ${metadataMaxTopupCap} ${cardIssuanceCurrencyCode} (maximum top-up from card metadata).`
        );
      }
    }
@@ -23874,7 +23899,7 @@ const handleCardIssuanceSocialExchangeImagePick: React.ChangeEventHandler<HTMLIn
      } else {
        res = await createBeamioCard({
            cardOwner: owner,
-           currency: CARD_ISSUANCE_BEAMIO_CURRENCY,
+           currency: selectedNewCardCurrency!,
            unitPriceHuman: '1',
            ...(tierRuleUpgradeForPublish != null ? { upgradeType: tierRuleUpgradeForPublish } : {}),
            tierQualificationMode: tierQualificationModeForPublish,
@@ -23938,7 +23963,7 @@ const handleCardIssuanceSocialExchangeImagePick: React.ChangeEventHandler<HTMLIn
         setCardIssuanceMaxTopup(CARD_ISSUANCE_REWARDS_SETUP_AMOUNT_DEFAULT);
       } else if (silentNewNonMembershipTopup) {
         setCardIssuanceMinTopup(String(CARD_ISSUANCE_NEW_NON_MEMBERSHIP_SILENT_MIN_TOPUP));
-        setCardIssuanceMaxTopup(String(CARD_ISSUANCE_NEW_NON_MEMBERSHIP_SILENT_MAX_TOPUP));
+        setCardIssuanceMaxTopup(String(cardIssuanceNewCardMaxTopupCap));
       }
       const categoryIdForIndex = showCardIssuanceProgramCategory
         ? normalizeCardIssuanceCategoryId(cardIssuanceCategoryId)
@@ -26069,6 +26094,10 @@ const submitCardIssuanceSocialExchangeEditor = useCallback(async () => {
    }
    const draft = loadCardConfiguratorDraftForEoa(cardConfiguratorDraftEoaKey);
    if (draft) {
+     if (draft.settlementCurrency) {
+       setCardIssuanceSettlementCurrency(draft.settlementCurrency);
+       setCardIssuanceSettlementCurrencyTouched(true);
+     }
      if (typeof draft.programName === 'string' && draft.programName.trim()) {
        const fromDraft = draft.programName.trim();
        const fromOnboarding = cardIssuanceUnitNameFromOnboarding(cardConfiguratorDraftEoaKey, '');
@@ -26313,6 +26342,7 @@ const submitCardIssuanceSocialExchangeEditor = useCallback(async () => {
    const onboardingAssetsPresent = loadOnboardingCardSetupAssetsRecord() !== null;
    saveCardConfiguratorDraftForEoa(cardConfiguratorDraftEoaKey, {
      programName: cardIssuanceProgramName,
+     settlementCurrency: cardIssuanceSettlementCurrency,
      currencySymbol: cardIssuanceCurrencySymbol,
      storeDisplayName: cardIssuanceStoreDisplayName,
      topupPromotion: cardIssuanceTopupPromotion.enabled
@@ -27637,6 +27667,19 @@ const customFuelEulaVariant = useMemo(() => {
   return resolveBeamioEulaVariant(fromForm || fromDraft);
 }, [businessProfileForm.country, businessProfileEoaResolved]);
 
+const cardIssuanceMerchantCountry = useMemo(() => {
+  const fromForm = (businessProfileForm.country ?? '').trim();
+  const fromDraft = businessProfileEoaResolved
+    ? (loadBusinessProfileDraftForEoa(businessProfileEoaResolved)?.country ?? '').trim()
+    : '';
+  return fromForm || fromDraft;
+}, [businessProfileForm.country, businessProfileEoaResolved]);
+
+useEffect(() => {
+  if (cardIssuanceExistingCard || cardIssuanceSettlementCurrencyTouched) return;
+  setCardIssuanceSettlementCurrency(getDefaultSettlementCurrency(cardIssuanceMerchantCountry));
+}, [cardIssuanceExistingCard, cardIssuanceMerchantCountry, cardIssuanceSettlementCurrencyTouched]);
+
 useEffect(() => {
   if (selectedProduct !== 'custom_fuel') {
     setCustomFuelEulaAccepted(false);
@@ -28640,27 +28683,32 @@ const [memberDirectoryUserTypeDb, setMemberDirectoryUserTypeDb] = useState<Recor
    });
  }, []);
 
- /** Refresh CoNET oracle for the current merchant card currency when Settlement Margin opens. */
+ /** Refresh the selected settlement currency and retain only ten-minute Oracle results. */
  useEffect(() => {
-   if (!merchantOracleSpreadEditorOpen) return;
    const c = cardIssuanceCurrencyCode;
-   if (c === 'USD' || c === 'USDC') return;
-   if (c === 'CAD') {
-     void getOracleCadUsdcFromConet().then((rate) => {
-       if (rate != null) setOracleCadUsdc(rate);
-     });
-     return;
-   }
    let cancelled = false;
-   void getOracleUsdcFromConet(c).then((rate) => {
-     if (!cancelled && rate != null) {
+   let timer: ReturnType<typeof setInterval> | undefined;
+   if (c === 'USDC') return;
+   const refresh = async () => {
+     const rate = await getOracleUsdcFromConet(c);
+     if (cancelled) return;
+     if (rate != null && Number.isFinite(rate) && rate > 0) {
+       const fetchedAt = Date.now();
        setOracleUsdcByCardCurrency((prev) => ({ ...prev, [c]: rate }));
+       setCardSettlementOracleFetchedAt((prev) => ({ ...prev, [c]: fetchedAt }));
+       setCardSettlementOracleFailed((prev) => ({ ...prev, [c]: false }));
+       if (c === 'CAD') setOracleCadUsdc(rate);
+     } else {
+       setCardSettlementOracleFailed((prev) => ({ ...prev, [c]: true }));
      }
-   });
+   };
+   void refresh();
+   timer = setInterval(() => void refresh(), CARD_SETTLEMENT_ORACLE_TTL_MS / 2);
    return () => {
      cancelled = true;
+     if (timer !== undefined) clearInterval(timer);
    };
- }, [merchantOracleSpreadEditorOpen, cardIssuanceCurrencyCode]);
+ }, [cardIssuanceCurrencyCode]);
 
  /** Reset metrics state when EOA changes: avoid showing previous EOA's cached data (beamio-ai-onchain-fetch: cache key must include EOA, invalidate on switch) */
  const prevEoaRef = React.useRef<string | null>(null);
@@ -40708,15 +40756,38 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                        {tu('programs_config_store_display_hint')}
                      </p>
                    </div>
-                   <div className="mt-4 flex flex-col gap-2">
-                     <span className={CARD_SETUP_LABEL_CLASS}>{tu('programs_config_settlement_currency')}</span>
-                     <div
-                       className="w-full rounded-lg border border-[#c3c6d8]/30 bg-white px-4 py-3 text-[17px] font-semibold leading-[22px] text-[#1a1b1f]"
-                       aria-label={tu('programs_config_program_currency_aria')}
-                     >
-                       {CARD_ISSUANCE_BEAMIO_CURRENCY}
-                     </div>
-                   </div>
+                   <CardSettlementCurrencyField
+                     value={cardIssuanceCurrencyCode}
+                     existingCard={Boolean(cardIssuanceExistingCard?.cardAddress)}
+                     oracleAvailable={merchantCardOracleUsdcPerUnit != null}
+                     oracleLoading={
+                       !cardSettlementOracleFailed[cardIssuanceCurrencyCode] &&
+                       cardSettlementOracleFetchedAt[cardIssuanceCurrencyCode] == null
+                     }
+                     label={tu('programs_config_settlement_currency')}
+                     lockedHint={tu('programs_config_currency_locked_hint')}
+                     defaultHint={tu('programs_config_currency_default_hint')}
+                     oracleUnavailableHint={tu('programs_config_currency_oracle_unavailable')}
+                     oracleLoadingHint={tu('programs_config_currency_oracle_loading')}
+                     retryLabel={tu('programs_config_currency_retry')}
+                     onChange={(currency) => {
+                       setCardIssuanceSettlementCurrency(currency);
+                       setCardIssuanceSettlementCurrencyTouched(true);
+                     }}
+                     onRetry={() => {
+                       void getOracleUsdcFromConet(cardIssuanceCurrencyCode).then((rate) => {
+                         if (rate == null || !Number.isFinite(rate) || rate <= 0) {
+                           setCardSettlementOracleFailed((prev) => ({ ...prev, [cardIssuanceCurrencyCode]: true }));
+                           return;
+                         }
+                         const fetchedAt = Date.now();
+                         setOracleUsdcByCardCurrency((prev) => ({ ...prev, [cardIssuanceCurrencyCode]: rate }));
+                         setCardSettlementOracleFetchedAt((prev) => ({ ...prev, [cardIssuanceCurrencyCode]: fetchedAt }));
+                         setCardSettlementOracleFailed((prev) => ({ ...prev, [cardIssuanceCurrencyCode]: false }));
+                         if (cardIssuanceCurrencyCode === 'CAD') setOracleCadUsdc(rate);
+                       });
+                     }}
+                   />
                    <div className="mt-4 flex flex-col gap-2">
                      <label htmlFor="card-issuance-description" className={CARD_SETUP_LABEL_CLASS}>
                        {tu('programs_config_program_description_label', {
@@ -41272,33 +41343,27 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                              </div>
                              <div className="relative">
                                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-[#595c5e]">
-                                 C$
+                                 {cardIssuanceDisplayMoneyPrefix}
                                </span>
                                <input
                                  id="card-issuance-min-topup"
                                  ref={cardIssuanceReloadMinTopupWheelRefMobile}
                                  type="number"
-                                 inputMode="numeric"
+                                 inputMode={cardSettlementMinorDigits(cardIssuanceCurrencyCode) === 0 ? 'numeric' : 'decimal'}
                                  autoComplete="off"
                                  min={cardIssuanceMinTopupCurrencyFloor}
                                 max={cardIssuanceMaxTopupCurrencyCap}
-                                 step={1}
+                                 step={cardSettlementMinorDigits(cardIssuanceCurrencyCode) === 0 ? 1 : 0.01}
                                  value={cardIssuanceMinTopup}
                                  onKeyDown={preventNumericInputStepKeys}
                                  onWheel={preventNumericInputWheelStep}
                                  onChange={(e) => {
-                                   const raw = e.target.value.replace(/,/g, '');
-                                   if (raw === '') {
-                                     setCardIssuanceMinTopup('');
-                                     return;
-                                   }
-                                   const beforeDot = raw.split('.')[0];
-                                   const digitsOnly = beforeDot.replace(/\D/g, '');
-                                   setCardIssuanceMinTopup(digitsOnly);
+                                   const next = normalizeCardSettlementAmountInput(e.target.value, cardIssuanceCurrencyCode);
+                                   if (next !== null) setCardIssuanceMinTopup(next);
                                  }}
                                  onBlur={() => {
                                    const raw = cardIssuanceMinTopup.replace(/,/g, '').trim();
-                                   let v = raw === '' ? NaN : Number.parseInt(raw, 10);
+                                   let v = raw === '' ? NaN : Number(raw);
                                    if (!Number.isFinite(v)) {
                                      setCardIssuanceMinTopup(String(cardIssuanceMinTopupCurrencyFloor));
                                      return;
@@ -41307,7 +41372,7 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                                     cardIssuanceMaxTopupCurrencyCap,
                                      Math.max(cardIssuanceMinTopupCurrencyFloor, v)
                                    );
-                                   setCardIssuanceMinTopup(String(v));
+                                   setCardIssuanceMinTopup(v.toFixed(cardSettlementMinorDigits(cardIssuanceCurrencyCode)));
                                  }}
                                  placeholder="5"
                                  className={`w-full rounded-xl border-2 border-[#dfe3e6] bg-white py-3 pl-9 pr-3 font-manrope text-base font-bold text-[#2c2f31] shadow-sm transition-colors focus:border-[#0051d1] focus:outline-none focus:ring-0 ${bizFocusRingClass} ${bizNumericNoSpinnerClass}`}
@@ -41328,33 +41393,27 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                              </div>
                              <div className="relative">
                                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-[#595c5e]">
-                                 C$
+                                 {cardIssuanceDisplayMoneyPrefix}
                                </span>
                                <input
                                  id="card-issuance-max-topup"
                                  ref={cardIssuanceReloadMaxTopupWheelRefMobile}
                                  type="number"
-                                 inputMode="numeric"
+                                 inputMode={cardSettlementMinorDigits(cardIssuanceCurrencyCode) === 0 ? 'numeric' : 'decimal'}
                                  autoComplete="off"
                                  min={cardIssuanceMinTopupCurrencyFloor}
                                 max={cardIssuanceMaxTopupCurrencyCap}
-                                 step={1}
+                                 step={cardSettlementMinorDigits(cardIssuanceCurrencyCode) === 0 ? 1 : 0.01}
                                  value={cardIssuanceMaxTopup}
                                  onKeyDown={preventNumericInputStepKeys}
                                  onWheel={preventNumericInputWheelStep}
                                  onChange={(e) => {
-                                   const raw = e.target.value.replace(/,/g, '');
-                                   if (raw === '') {
-                                     setCardIssuanceMaxTopup('');
-                                     return;
-                                   }
-                                   const beforeDot = raw.split('.')[0];
-                                   const digitsOnly = beforeDot.replace(/\D/g, '');
-                                   setCardIssuanceMaxTopup(digitsOnly);
+                                   const next = normalizeCardSettlementAmountInput(e.target.value, cardIssuanceCurrencyCode);
+                                   if (next !== null) setCardIssuanceMaxTopup(next);
                                  }}
                                  onBlur={() => {
                                    const raw = cardIssuanceMaxTopup.replace(/,/g, '').trim();
-                                   let v = raw === '' ? NaN : Number.parseInt(raw, 10);
+                                   let v = raw === '' ? NaN : Number(raw);
                                    if (!Number.isFinite(v)) {
                                      setCardIssuanceMaxTopup(String(CARD_ISSUANCE_MAX_TOPUP_DEFAULT));
                                      return;
@@ -41363,7 +41422,7 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                                     cardIssuanceMaxTopupCurrencyCap,
                                      Math.max(cardIssuanceMinTopupCurrencyFloor, v)
                                    );
-                                   setCardIssuanceMaxTopup(String(v));
+                                   setCardIssuanceMaxTopup(v.toFixed(cardSettlementMinorDigits(cardIssuanceCurrencyCode)));
                                  }}
                                  placeholder="100"
                                  className={`w-full rounded-xl border-2 border-[#dfe3e6] bg-[#eef1f3] py-3 pl-9 pr-3 font-manrope text-base font-bold text-[#2c2f31] shadow-sm transition-colors focus:border-[#0051d1] focus:outline-none focus:ring-0 ${bizFocusRingClass} ${bizNumericNoSpinnerClass}`}
@@ -41407,7 +41466,7 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                                     Start
                                   </span>
                                   <h4 className="mt-2 font-manrope text-[1.65rem] font-bold leading-none tracking-tight text-[#2c2f31] sm:text-[1.75rem]">
-                                    C${formatCardIssuanceBonusRuleAmount(cardIssuanceRechargeBonusPreviewPay)}
+                                    {cardIssuanceDisplayMoneyPrefix}{formatCardIssuanceBonusRuleAmount(cardIssuanceRechargeBonusPreviewPay)}
                                   </h4>
                                 </div>
                                 <div className="flex flex-1 items-center justify-center px-2" aria-hidden>
@@ -41432,7 +41491,7 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                                     Promotion
                                   </span>
                                   <h4 className="mt-2 font-manrope text-[1.65rem] font-bold leading-none tracking-tight text-[#2c2f31] sm:text-[1.75rem]">
-                                    Pay C${formatCardIssuanceBonusRuleAmount(cardIssuanceRechargeBonusPreviewPay)}
+                                    Pay {cardIssuanceDisplayMoneyPrefix}{formatCardIssuanceBonusRuleAmount(cardIssuanceRechargeBonusPreviewPay)}
                                   </h4>
                                 </div>
                                 <div className="flex flex-1 items-center justify-center px-2" aria-hidden>
@@ -41443,7 +41502,7 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                                     Customer receives
                                   </span>
                                   <h4 className="mt-2 font-manrope text-[1.65rem] font-bold leading-none tracking-tight text-[#0051d1] sm:text-[1.75rem]">
-                                    C${formatCardIssuanceBonusRuleAmount(cardIssuanceRechargeBonusPreviewReceive)}
+                                    {cardIssuanceDisplayMoneyPrefix}{formatCardIssuanceBonusRuleAmount(cardIssuanceRechargeBonusPreviewReceive)}
                                   </h4>
                                 </div>
                               </div>
@@ -41523,27 +41582,21 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                            id="card-issuance-min-topup-desktop"
                            ref={cardIssuanceReloadMinTopupWheelRefDesktop}
                            type="number"
-                           inputMode="numeric"
+                           inputMode={cardSettlementMinorDigits(cardIssuanceCurrencyCode) === 0 ? 'numeric' : 'decimal'}
                            autoComplete="off"
                            min={cardIssuanceMinTopupCurrencyFloor}
                           max={cardIssuanceMaxTopupCurrencyCap}
-                           step={1}
+                           step={cardSettlementMinorDigits(cardIssuanceCurrencyCode) === 0 ? 1 : 0.01}
                            value={cardIssuanceMinTopup}
                            onKeyDown={preventNumericInputStepKeys}
                            onWheel={preventNumericInputWheelStep}
                           onChange={(e) => {
-                            const raw = e.target.value.replace(/,/g, '');
-                            if (raw === '') {
-                              setCardIssuanceMinTopup('');
-                              return;
-                            }
-                            const beforeDot = raw.split('.')[0];
-                            const digitsOnly = beforeDot.replace(/\D/g, '');
-                            setCardIssuanceMinTopup(digitsOnly);
+                            const next = normalizeCardSettlementAmountInput(e.target.value, cardIssuanceCurrencyCode);
+                            if (next !== null) setCardIssuanceMinTopup(next);
                           }}
                           onBlur={() => {
                             const raw = cardIssuanceMinTopup.replace(/,/g, '').trim();
-                            let v = raw === '' ? NaN : Number.parseInt(raw, 10);
+                            let v = raw === '' ? NaN : Number(raw);
                             if (!Number.isFinite(v)) {
                               setCardIssuanceMinTopup(String(cardIssuanceMinTopupCurrencyFloor));
                               return;
@@ -41552,7 +41605,7 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                               cardIssuanceMaxTopupCurrencyCap,
                               Math.max(cardIssuanceMinTopupCurrencyFloor, v)
                             );
-                            setCardIssuanceMinTopup(String(v));
+                            setCardIssuanceMinTopup(v.toFixed(cardSettlementMinorDigits(cardIssuanceCurrencyCode)));
                           }}
                            placeholder="5"
                            className={`w-full rounded-md border-none bg-[#eef1f3] py-4 pl-10 pr-5 text-[15px] font-medium text-[#2c2f31] placeholder:text-[#595c5e]/70 transition-all focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1562f0]/20 ${bizFocusRingClass} ${bizNumericNoSpinnerClass}`}
@@ -41577,27 +41630,21 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                            id="card-issuance-max-topup-desktop"
                            ref={cardIssuanceReloadMaxTopupWheelRefDesktop}
                            type="number"
-                           inputMode="numeric"
+                           inputMode={cardSettlementMinorDigits(cardIssuanceCurrencyCode) === 0 ? 'numeric' : 'decimal'}
                            autoComplete="off"
                            min={cardIssuanceMinTopupCurrencyFloor}
                           max={cardIssuanceMaxTopupCurrencyCap}
-                           step={1}
+                           step={cardSettlementMinorDigits(cardIssuanceCurrencyCode) === 0 ? 1 : 0.01}
                            value={cardIssuanceMaxTopup}
                            onKeyDown={preventNumericInputStepKeys}
                            onWheel={preventNumericInputWheelStep}
                           onChange={(e) => {
-                            const raw = e.target.value.replace(/,/g, '');
-                            if (raw === '') {
-                              setCardIssuanceMaxTopup('');
-                              return;
-                            }
-                            const beforeDot = raw.split('.')[0];
-                            const digitsOnly = beforeDot.replace(/\D/g, '');
-                            setCardIssuanceMaxTopup(digitsOnly);
+                            const next = normalizeCardSettlementAmountInput(e.target.value, cardIssuanceCurrencyCode);
+                            if (next !== null) setCardIssuanceMaxTopup(next);
                           }}
                           onBlur={() => {
                             const raw = cardIssuanceMaxTopup.replace(/,/g, '').trim();
-                            let v = raw === '' ? NaN : Number.parseInt(raw, 10);
+                            let v = raw === '' ? NaN : Number(raw);
                             if (!Number.isFinite(v)) {
                               setCardIssuanceMaxTopup(String(CARD_ISSUANCE_MAX_TOPUP_DEFAULT));
                               return;
@@ -41606,7 +41653,7 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                               cardIssuanceMaxTopupCurrencyCap,
                               Math.max(cardIssuanceMinTopupCurrencyFloor, v)
                             );
-                            setCardIssuanceMaxTopup(String(v));
+                            setCardIssuanceMaxTopup(v.toFixed(cardSettlementMinorDigits(cardIssuanceCurrencyCode)));
                           }}
                            placeholder="100"
                            className={`w-full rounded-md border-none bg-[#eef1f3] py-4 pl-10 pr-5 text-[15px] font-medium text-[#2c2f31] placeholder:text-[#595c5e]/70 transition-all focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1562f0]/20 ${bizFocusRingClass} ${bizNumericNoSpinnerClass}`}
@@ -41878,7 +41925,7 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                                             Requirement
                                           </p>
                                           <p className="text-xs font-bold" style={{ color: tierTheme.primary }}>
-                                            Min. C$ {requirementAmount}
+                                            Min. {cardIssuanceDisplayMoneyPrefix} {requirementAmount}
                                           </p>
                                         </div>
                                       </div>
@@ -42607,7 +42654,7 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                               className="ml-2 block text-[10px] font-bold uppercase tracking-[0.15em] text-[#595c5e]"
                               htmlFor="card-issuance-tier-threshold"
                             >
-                              {getCardIssuanceTierThresholdLabel()[cardIssuanceTierRule]}
+                              {getCardIssuanceTierThresholdLabel(cardIssuanceCurrencyCode)[cardIssuanceTierRule]}
                             </label>
                             <div className="relative">
                               <span className="pointer-events-none absolute left-6 top-1/2 -translate-y-1/2 font-medium text-[#595c5e]">
@@ -45669,7 +45716,7 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <div className="space-y-2">
                           <label className="ml-2 block text-[10px] font-bold uppercase tracking-[0.15em] text-[#595c5e]" htmlFor="programs-overview-tier-threshold">
-                            {getCardIssuanceTierThresholdLabel()[programsOverviewTierRuleKey]}
+                            {getCardIssuanceTierThresholdLabel(cardIssuanceCurrencyCode)[programsOverviewTierRuleKey]}
                           </label>
                           <div className="relative">
                             <span className="pointer-events-none absolute left-5 top-1/2 -translate-y-1/2 font-medium text-[#595c5e]">
@@ -45960,7 +46007,7 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                             className="block truncate text-[9px] font-bold uppercase tracking-[0.12em] text-[#747779]"
                             htmlFor="card-background-tier-threshold"
                           >
-                            {getCardIssuanceTierThresholdLabel()[programsOverviewTierRuleKey]}
+                            {getCardIssuanceTierThresholdLabel(cardIssuanceCurrencyCode)[programsOverviewTierRuleKey]}
                           </label>
                           <div className="flex items-center gap-1">
                             <span className="shrink-0 text-sm font-medium text-[#595c5e]">

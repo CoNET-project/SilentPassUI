@@ -252,7 +252,7 @@ import {
   cardSettlementMinorDigits,
   cardSettlementCurrencyDraftValue,
   cardSettlementCurrencyFromDraft,
-  cardSettlementTopupCapFromE18,
+  cardSettlementLegacyBackendTopupCap,
   cardSettlementOracleRateNumberFromE18,
   formatCardSettlementAmount,
   normalizeCardSettlementAmountInput,
@@ -14483,12 +14483,9 @@ const cardIssuanceNewCardMaxTopupCap = useMemo(
     cardSettlementOracleFetchedAt[cardIssuanceSettlementCurrency],
     Math.max(cardSettlementOracleNowTick, Date.now()),
   )
-    ? cardSettlementTopupCapFromE18(
-        cardIssuanceSettlementCurrency,
-        cardIssuanceSettlementCurrency === 'USDC' ? 10n ** 18n : oracleRateE18ByCardCurrency[cardIssuanceSettlementCurrency],
-      )
+    ? cardSettlementLegacyBackendTopupCap(cardIssuanceSettlementCurrency, cardIssuanceMembershipFeeMode)
     : null,
-  [cardIssuanceSettlementCurrency, cardSettlementOracleFetchedAt, oracleRateE18ByCardCurrency, cardSettlementOracleNowTick]
+  [cardIssuanceSettlementCurrency, cardSettlementOracleFetchedAt, cardSettlementOracleNowTick, cardIssuanceMembershipFeeMode]
 );
 const cardIssuanceNewCardMinTopupFloor = useMemo(
   () => cardIssuanceMinTopupFloorForCurrency(cardIssuanceSettlementCurrency, oracleCadUsdc),
@@ -16196,7 +16193,7 @@ const cardIssuancePreviewLiveLogoIconClass = useMemo(
  }, [cardIssuanceTierRule, cardIssuanceCurrencyCode, tu]);
  const merchantCardOracleUsdcPerUnit = useMemo(() => {
    const c = cardIssuanceCurrencyCode;
-   if (c === 'USDC') return 1;
+   if (c === 'USDC' || c === 'USD') return 1;
    const fetchedAt = cardSettlementOracleFetchedAt[c];
    if (!canSubmitCardSettlementCurrency(c, fetchedAt, Math.max(cardSettlementOracleNowTick, Date.now()))) return null;
    return cardSettlementOracleRateNumberFromE18(oracleRateE18ByCardCurrency[c]);
@@ -16207,12 +16204,12 @@ const cardIssuancePreviewLiveLogoIconClass = useMemo(
      cardSettlementOracleFetchedAt[cardIssuanceCurrencyCode],
      Math.max(cardSettlementOracleNowTick, Date.now()),
    )
-     ? cardSettlementTopupCapFromE18(
+     ? cardSettlementLegacyBackendTopupCap(
          cardIssuanceCurrencyCode,
-         cardIssuanceCurrencyCode === 'USDC' ? 10n ** 18n : oracleRateE18ByCardCurrency[cardIssuanceCurrencyCode],
+         cardIssuanceRowsHaveMembershipFee(cardIssuanceTiers),
        )
      : null,
-   [cardIssuanceCurrencyCode, cardSettlementOracleFetchedAt, oracleRateE18ByCardCurrency, cardSettlementOracleNowTick]
+   [cardIssuanceCurrencyCode, cardSettlementOracleFetchedAt, cardSettlementOracleNowTick, cardIssuanceTiers]
  );
  const cardIssuanceMinTopupCurrencyFloor = useMemo(
    () => cardIssuanceMinTopupFloorForCurrency(cardIssuanceCurrencyCode, oracleCadUsdc),
@@ -16229,7 +16226,7 @@ const cardIssuancePreviewLiveLogoIconClass = useMemo(
    () =>
      merchantCardOracleUsdcPerUnit == null
        ? 'Oracle rate unavailable; retry before issuing this card.'
-       : `${cardIssuanceDisplayMoneyPrefix}${cardIssuanceMaxTopupCurrencyCap?.toLocaleString('en-US', { minimumFractionDigits: cardSettlementMinorDigits(cardIssuanceCurrencyCode) }) ?? ''} (${CARD_ISSUANCE_MAX_TOPUP_MAX.toLocaleString('en-US')} USDC equivalent)`,
+       : `${cardIssuanceDisplayMoneyPrefix}${cardIssuanceMaxTopupCurrencyCap?.toLocaleString('en-US', { minimumFractionDigits: cardSettlementMinorDigits(cardIssuanceCurrencyCode) }) ?? ''}`,
    [cardIssuanceDisplayMoneyPrefix, cardIssuanceMaxTopupCurrencyCap, merchantCardOracleUsdcPerUnit, cardIssuanceCurrencyCode]
  );
 
@@ -23452,7 +23449,7 @@ const handleCardIssuanceSocialExchangeImagePick: React.ChangeEventHandler<HTMLIn
     cardSettlementOracleFetchedAt[cardIssuanceCurrencyCode],
   )) {
     return publishFail(
-      cardIssuanceCurrencyCode === 'USDC'
+      cardIssuanceCurrencyCode === 'USDC' || cardIssuanceCurrencyCode === 'USD'
         ? 'Card currency is unavailable. Please retry.'
         : 'CoNET Oracle rate is unavailable or expired. Retry before issuing this card.',
     );
@@ -23467,7 +23464,7 @@ const handleCardIssuanceSocialExchangeImagePick: React.ChangeEventHandler<HTMLIn
     (!membershipFeeModeForPublish && publishTopupMaxCap == null)
   ) {
     return publishFail(
-      cardIssuanceCurrencyCode === 'USDC'
+      cardIssuanceCurrencyCode === 'USDC' || cardIssuanceCurrencyCode === 'USD'
         ? 'Card currency is unavailable. Please retry.'
         : 'CoNET Oracle rate is unavailable or expired. Retry before issuing this card.',
     );
@@ -23604,14 +23601,14 @@ const handleCardIssuanceSocialExchangeImagePick: React.ChangeEventHandler<HTMLIn
      return publishFail(
       cardIssuanceExistingCard
         ? `Maximum top-up must not exceed ${cardIssuanceMaxTopupCapLabel}.`
-        : `Maximum top-up must not exceed ${cardIssuanceDisplayMoneyPrefix}${publishTopupMaxCap.toLocaleString('en-US')} (${CARD_ISSUANCE_MAX_TOPUP_MAX.toLocaleString('en-US')} USDC equivalent).`
+        : `Maximum top-up must not exceed ${cardIssuanceDisplayMoneyPrefix}${publishTopupMaxCap.toLocaleString('en-US')}.`
      );
    }
   if (!membershipFeeModeForPublish && publishTopupMaxCap != null && minTopupN > publishTopupMaxCap) {
     return publishFail(
       cardIssuanceExistingCard
         ? `Minimum top-up must not exceed ${cardIssuanceMaxTopupCapLabel}.`
-        : `Minimum top-up must not exceed ${cardIssuanceDisplayMoneyPrefix}${publishTopupMaxCap.toLocaleString('en-US')} (${CARD_ISSUANCE_MAX_TOPUP_MAX.toLocaleString('en-US')} USDC equivalent).`
+        : `Minimum top-up must not exceed ${cardIssuanceDisplayMoneyPrefix}${publishTopupMaxCap.toLocaleString('en-US')}.`
     );
   }
    if (!membershipFeeModeForPublish && minTopupN > maxTopupN) {

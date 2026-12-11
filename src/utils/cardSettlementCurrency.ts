@@ -51,14 +51,14 @@ function normalizeCardSettlementCurrencyCode(currency: string): CardSettlementCu
   return normalizeCardSettlementCurrency(currency)
 }
 
-/** Read a settlement rate by contract enum. USDC alone is the no-Oracle 1:1 exception. */
+/** Read a settlement rate by contract enum. USDC and USD are the no-Oracle 1:1 exceptions. */
 export async function readCardSettlementOracleRate(
   currencyRaw: string,
   readRateByEnum: (contractIndex: number) => Promise<number>,
 ): Promise<number | null> {
   const currency = normalizeCardSettlementCurrencyCode(currencyRaw)
   if (!currency) return null
-  if (currency === 'USDC') return 1
+  if (currency === 'USDC' || currency === 'USD') return 1
   const item = CARD_SETTLEMENT_CURRENCIES.find((candidate) => candidate.code === currency)
   if (!item) return null
   try {
@@ -69,14 +69,14 @@ export async function readCardSettlementOracleRate(
   }
 }
 
-/** Read the exact E18 Oracle integer. USDC alone is the no-Oracle 1:1 exception. */
+/** Read the exact E18 Oracle integer. USDC and USD are the no-Oracle 1:1 exceptions. */
 export async function readCardSettlementOracleRateE18(
   currencyRaw: string,
   readRateE18ByEnum: (contractIndex: number) => Promise<bigint>,
 ): Promise<bigint | null> {
   const currency = normalizeCardSettlementCurrencyCode(currencyRaw)
   if (!currency) return null
-  if (currency === 'USDC') return 10n ** 18n
+  if (currency === 'USDC' || currency === 'USD') return 10n ** 18n
   const item = CARD_SETTLEMENT_CURRENCIES.find((candidate) => candidate.code === currency)
   if (!item) return null
   try {
@@ -135,7 +135,7 @@ export function formatCardSettlementAmount(amount: number, currency: string): st
 export function cardSettlementTopupCap(currency: string, oracleUsdcPerUnit: number | null | undefined): number | null {
   const code = normalizeCardSettlementCurrencyCode(currency)
   if (!code) return null
-  if (code === 'USDC') return 100_000
+  if (code === 'USDC' || code === 'USD') return 100_000
   if (!Number.isFinite(oracleUsdcPerUnit) || !oracleUsdcPerUnit || oracleUsdcPerUnit <= 0) return null
   const scale = 10 ** cardSettlementMinorDigits(currency)
   return Math.floor((100_000 / oracleUsdcPerUnit) * scale) / scale
@@ -145,7 +145,7 @@ export function cardSettlementTopupCap(currency: string, oracleUsdcPerUnit: numb
 export function cardSettlementTopupCapFromE18(currency: string, rateE18: bigint | null | undefined): number | null {
   const code = normalizeCardSettlementCurrencyCode(currency)
   if (!code) return null
-  if (code === 'USDC') return 100_000
+  if (code === 'USDC' || code === 'USD') return 100_000
   if (rateE18 == null || rateE18 <= 0n) return null
   const scale = 10n ** BigInt(cardSettlementMinorDigits(code))
   const capMinor = (100_000n * 10n ** 18n * scale) / rateE18
@@ -159,13 +159,21 @@ export function cardSettlementOracleRateNumberFromE18(rateE18: bigint | null | u
   return Number.isFinite(value) && value > 0 ? value : null
 }
 
+/** P50 乙临时口径，B4-BE 上线后切回 cardSettlementTopupCapFromE18。 */
+export function cardSettlementLegacyBackendTopupCap(currency: string, membershipFeeMode: boolean): number | null {
+  const code = normalizeCardSettlementCurrencyCode(currency)
+  if (!code) return null
+  if (membershipFeeMode && code === 'CAD') return 67_567
+  return 50_000
+}
+
 export function isCardSettlementOracleFresh(
   currency: string,
   fetchedAt: number | null | undefined,
   now = Date.now(),
 ): boolean {
   const code = normalizeCardSettlementCurrencyCode(currency)
-  return code === 'USDC' || (
+  return code === 'USDC' || code === 'USD' || (
     code != null &&
     typeof fetchedAt === 'number' &&
     Number.isFinite(fetchedAt) &&
@@ -174,7 +182,7 @@ export function isCardSettlementOracleFresh(
   )
 }
 
-/** On Oracle outage after the cache expires, USDC remains submittable; other currencies are held. */
+/** On Oracle outage after the cache expires, USDC and USD remain submittable; other currencies are held. */
 export function canSubmitCardSettlementCurrency(
   currency: string,
   fetchedAt: number | null | undefined,

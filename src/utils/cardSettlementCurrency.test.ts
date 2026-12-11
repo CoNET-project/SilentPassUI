@@ -8,6 +8,7 @@ import {
   cardSettlementCurrencyFromDraft,
   cardSettlementTopupCap,
   cardSettlementTopupCapFromE18,
+  cardSettlementLegacyBackendTopupCap,
   normalizeCardSettlementAmountInput,
   readCardSettlementOracleRate,
   readCardSettlementOracleRateE18,
@@ -63,6 +64,7 @@ describe('minor units, top-up cap, and Oracle cache policy', () => {
 
   it('converts the 100,000 USDC cap using the CoNET rate', () => {
     expect(cardSettlementTopupCap('USDC', null)).toBe(100_000)
+    expect(cardSettlementTopupCap('USD', null)).toBe(100_000)
     expect(cardSettlementTopupCap('CAD', 0.8)).toBe(125_000)
     expect(cardSettlementTopupCap('EUR', null)).toBeNull()
     expect(cardSettlementTopupCap('EUR', 0)).toBeNull()
@@ -81,7 +83,16 @@ describe('minor units, top-up cap, and Oracle cache policy', () => {
     expect(14333559n * 697663385788317769n).toBeLessThanOrEqual(100_000n * 10n ** 20n)
     expect(14333560n * 697663385788317769n).toBeGreaterThan(100_000n * 10n ** 20n)
     expect(cardSettlementTopupCapFromE18('USDC', null)).toBe(100_000)
+    expect(cardSettlementTopupCapFromE18('USD', null)).toBe(100_000)
     expect(cardSettlementTopupCapFromE18('CAD', 0n)).toBeNull()
+  })
+
+  it.each([
+    ['CAD', false, 50_000], ['CAD', true, 67_567], ['JPY', false, 50_000], ['JPY', true, 50_000],
+    ['TWD', true, 50_000], ['EUR', false, 50_000], ['USD', true, 50_000], ['USDC', false, 50_000],
+    ['cad', true, 67_567], ['XYZ', true, null],
+  ] as const)('uses the legacy backend cap for %s membership=%s', (currency, membershipFeeMode, expected) => {
+    expect(cardSettlementLegacyBackendTopupCap(currency, membershipFeeMode)).toBe(expected)
   })
 
   it.each(CARD_SETTLEMENT_CURRENCIES.map(({ code }) => [code, code === 'JPY' || code === 'TWD' ? '12' : '12.34']))(
@@ -98,30 +109,29 @@ describe('minor units, top-up cap, and Oracle cache policy', () => {
     expect(cardSettlementCurrencyFromDraft('ETH')).toBeNull()
   })
 
-  it('keeps a fresh rate for ten minutes, blocks stale USD, and allows stale USDC', () => {
+  it('keeps USD and USDC submittable regardless of timestamps and blocks stale CAD', () => {
     const now = 1_000_000
-    expect(canSubmitCardSettlementCurrency('USD', now - CARD_SETTLEMENT_ORACLE_TTL_MS + 1, now)).toBe(true)
-    expect(canSubmitCardSettlementCurrency('USD', now - CARD_SETTLEMENT_ORACLE_TTL_MS - 1, now)).toBe(false)
+    expect(canSubmitCardSettlementCurrency('USD', now - CARD_SETTLEMENT_ORACLE_TTL_MS - 1, now)).toBe(true)
+    expect(canSubmitCardSettlementCurrency('USD', now + 1, now)).toBe(true)
+    expect(canSubmitCardSettlementCurrency('USD', undefined, now)).toBe(true)
     expect(canSubmitCardSettlementCurrency('USDC', undefined, now)).toBe(true)
-    expect(canSubmitCardSettlementCurrency('USD', now + 1, now)).toBe(false)
+    expect(canSubmitCardSettlementCurrency('CAD', now - CARD_SETTLEMENT_ORACLE_TTL_MS - 1, now)).toBe(false)
   })
 
-  it('requires an Oracle read for USD and blocks stale non-USDC rates after ten minutes', async () => {
+  it('reads USD as 1:1 without Oracle access and blocks stale CAD after ten minutes', async () => {
     jest.useFakeTimers().setSystemTime(2_000_000)
-    const readRate = jest.fn(async (enumIndex: number) => enumIndex === 1 ? 1.01 : 0.7)
+    const readRate = jest.fn(async () => 0.7)
     try {
       const usdRate = await readCardSettlementOracleRate('USD', readRate)
-      expect(usdRate).toBe(1.01)
-      expect(readRate).toHaveBeenCalledTimes(1)
-      expect(readRate).toHaveBeenCalledWith(1)
-      const usdFetchedAt = Date.now()
-      expect(canSubmitCardSettlementCurrency('USD', usdFetchedAt)).toBe(true)
+      expect(usdRate).toBe(1)
+      expect(readRate).toHaveBeenCalledTimes(0)
+      expect(canSubmitCardSettlementCurrency('USD', undefined)).toBe(true)
       jest.advanceTimersByTime(CARD_SETTLEMENT_ORACLE_TTL_MS + 1)
-      expect(canSubmitCardSettlementCurrency('USD', usdFetchedAt)).toBe(false)
-      expect(canSubmitCardSettlementCurrency('CAD', usdFetchedAt)).toBe(false)
+      expect(canSubmitCardSettlementCurrency('USD', 2_000_000)).toBe(true)
+      expect(canSubmitCardSettlementCurrency('CAD', 2_000_000)).toBe(false)
       expect(canSubmitCardSettlementCurrency('USDC', undefined)).toBe(true)
       expect(await readCardSettlementOracleRate('USDC', readRate)).toBe(1)
-      expect(readRate).toHaveBeenCalledTimes(1)
+      expect(readRate).toHaveBeenCalledTimes(0)
     } finally {
       jest.useRealTimers()
     }
@@ -136,6 +146,8 @@ describe('minor units, top-up cap, and Oracle cache policy', () => {
       expect(rateE18).toBe(697663385788317769n)
       expect(readRate).toHaveBeenCalledWith(0)
       expect(canSubmitCardSettlementCurrency('CAD', fetchedAt, Math.max(fetchedAt, Date.now()))).toBe(true)
+      expect(await readCardSettlementOracleRateE18('USD', readRate)).toBe(10n ** 18n)
+      expect(readRate).toHaveBeenCalledTimes(1)
       expect(await readCardSettlementOracleRateE18('USDC', readRate)).toBe(10n ** 18n)
       expect(readRate).toHaveBeenCalledTimes(1)
       expect(await readCardSettlementOracleRateE18('CAD', async () => 0n)).toBeNull()

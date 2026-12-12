@@ -14478,11 +14478,17 @@ const cardIssuanceCouponEditingIssued = Boolean(cardIssuanceEditingCouponRow?.is
    setCardIssuanceMaxTopup(CARD_ISSUANCE_REWARDS_SETUP_AMOUNT_DEFAULT);
  }, [cardIssuanceMembershipFeeMode]);
 const cardIssuanceNewCardMaxTopupCap = useMemo(
-  () => cardSettlementTopupCapFromE18(
+  () => canSubmitCardSettlementCurrency(
     cardIssuanceSettlementCurrency,
-    oracleRateE18ByCardCurrency[cardIssuanceSettlementCurrency],
-  ),
-  [cardIssuanceSettlementCurrency, oracleRateE18ByCardCurrency]
+    cardSettlementOracleFetchedAt[cardIssuanceSettlementCurrency],
+    Math.max(cardSettlementOracleNowTick, Date.now()),
+  )
+    ? cardSettlementTopupCapFromE18(
+        cardIssuanceSettlementCurrency,
+        oracleRateE18ByCardCurrency[cardIssuanceSettlementCurrency],
+      )
+    : null,
+  [cardIssuanceSettlementCurrency, cardSettlementOracleFetchedAt, cardSettlementOracleNowTick, oracleRateE18ByCardCurrency]
 );
 const cardIssuanceNewCardMinTopupFloor = useMemo(
   () => cardIssuanceMinTopupFloorForCurrency(cardIssuanceSettlementCurrency, oracleCadUsdc),
@@ -16196,11 +16202,17 @@ const cardIssuancePreviewLiveLogoIconClass = useMemo(
    return cardSettlementOracleRateNumberFromE18(oracleRateE18ByCardCurrency[c]);
  }, [cardIssuanceCurrencyCode, cardSettlementOracleFetchedAt, oracleRateE18ByCardCurrency, cardSettlementOracleNowTick]);
  const cardIssuanceMaxTopupCurrencyCap = useMemo(
-   () => cardSettlementTopupCapFromE18(
+   () => canSubmitCardSettlementCurrency(
      cardIssuanceCurrencyCode,
-     oracleRateE18ByCardCurrency[cardIssuanceCurrencyCode],
-   ),
-   [cardIssuanceCurrencyCode, oracleRateE18ByCardCurrency]
+     cardSettlementOracleFetchedAt[cardIssuanceCurrencyCode],
+     Math.max(cardSettlementOracleNowTick, Date.now()),
+   )
+     ? cardSettlementTopupCapFromE18(
+         cardIssuanceCurrencyCode,
+         oracleRateE18ByCardCurrency[cardIssuanceCurrencyCode],
+       )
+     : null,
+   [cardIssuanceCurrencyCode, cardSettlementOracleFetchedAt, cardSettlementOracleNowTick, oracleRateE18ByCardCurrency]
  );
  const cardIssuanceMinTopupCurrencyFloor = useMemo(
    () => cardIssuanceMinTopupFloorForCurrency(cardIssuanceCurrencyCode, oracleCadUsdc),

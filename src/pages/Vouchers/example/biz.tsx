@@ -252,7 +252,7 @@ import {
   cardSettlementMinorDigits,
   cardSettlementCurrencyDraftValue,
   cardSettlementCurrencyFromDraft,
-  cardSettlementLegacyBackendTopupCap,
+  cardSettlementTopupCapFromE18,
   cardSettlementOracleRateNumberFromE18,
   formatCardSettlementAmount,
   normalizeCardSettlementAmountInput,
@@ -14478,14 +14478,11 @@ const cardIssuanceCouponEditingIssued = Boolean(cardIssuanceEditingCouponRow?.is
    setCardIssuanceMaxTopup(CARD_ISSUANCE_REWARDS_SETUP_AMOUNT_DEFAULT);
  }, [cardIssuanceMembershipFeeMode]);
 const cardIssuanceNewCardMaxTopupCap = useMemo(
-  () => canSubmitCardSettlementCurrency(
+  () => cardSettlementTopupCapFromE18(
     cardIssuanceSettlementCurrency,
-    cardSettlementOracleFetchedAt[cardIssuanceSettlementCurrency],
-    Math.max(cardSettlementOracleNowTick, Date.now()),
-  )
-    ? cardSettlementLegacyBackendTopupCap(cardIssuanceSettlementCurrency, cardIssuanceMembershipFeeMode)
-    : null,
-  [cardIssuanceSettlementCurrency, cardSettlementOracleFetchedAt, cardSettlementOracleNowTick, cardIssuanceMembershipFeeMode]
+    oracleRateE18ByCardCurrency[cardIssuanceSettlementCurrency],
+  ),
+  [cardIssuanceSettlementCurrency, oracleRateE18ByCardCurrency]
 );
 const cardIssuanceNewCardMinTopupFloor = useMemo(
   () => cardIssuanceMinTopupFloorForCurrency(cardIssuanceSettlementCurrency, oracleCadUsdc),
@@ -16199,17 +16196,11 @@ const cardIssuancePreviewLiveLogoIconClass = useMemo(
    return cardSettlementOracleRateNumberFromE18(oracleRateE18ByCardCurrency[c]);
  }, [cardIssuanceCurrencyCode, cardSettlementOracleFetchedAt, oracleRateE18ByCardCurrency, cardSettlementOracleNowTick]);
  const cardIssuanceMaxTopupCurrencyCap = useMemo(
-   () => canSubmitCardSettlementCurrency(
+   () => cardSettlementTopupCapFromE18(
      cardIssuanceCurrencyCode,
-     cardSettlementOracleFetchedAt[cardIssuanceCurrencyCode],
-     Math.max(cardSettlementOracleNowTick, Date.now()),
-   )
-     ? cardSettlementLegacyBackendTopupCap(
-         cardIssuanceCurrencyCode,
-         cardIssuanceRowsHaveMembershipFee(cardIssuanceTiers),
-       )
-     : null,
-   [cardIssuanceCurrencyCode, cardSettlementOracleFetchedAt, cardSettlementOracleNowTick, cardIssuanceTiers]
+     oracleRateE18ByCardCurrency[cardIssuanceCurrencyCode],
+   ),
+   [cardIssuanceCurrencyCode, oracleRateE18ByCardCurrency]
  );
  const cardIssuanceMinTopupCurrencyFloor = useMemo(
    () => cardIssuanceMinTopupFloorForCurrency(cardIssuanceCurrencyCode, oracleCadUsdc),

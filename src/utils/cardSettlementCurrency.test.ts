@@ -8,7 +8,6 @@ import {
   cardSettlementCurrencyFromDraft,
   cardSettlementTopupCap,
   cardSettlementTopupCapFromE18,
-  cardSettlementLegacyBackendTopupCap,
   normalizeCardSettlementAmountInput,
   readCardSettlementOracleRate,
   readCardSettlementOracleRateE18,
@@ -87,14 +86,6 @@ describe('minor units, top-up cap, and Oracle cache policy', () => {
     expect(cardSettlementTopupCapFromE18('CAD', 0n)).toBeNull()
   })
 
-  it.each([
-    ['CAD', false, 50_000], ['CAD', true, 67_567], ['JPY', false, 50_000], ['JPY', true, 50_000],
-    ['TWD', true, 50_000], ['EUR', false, 50_000], ['USD', true, 50_000], ['USDC', false, 50_000],
-    ['cad', true, 67_567], ['XYZ', true, null],
-  ] as const)('uses the legacy backend cap for %s membership=%s', (currency, membershipFeeMode, expected) => {
-    expect(cardSettlementLegacyBackendTopupCap(currency, membershipFeeMode)).toBe(expected)
-  })
-
   it.each(CARD_SETTLEMENT_CURRENCIES.map(({ code }) => [code, code === 'JPY' || code === 'TWD' ? '12' : '12.34']))(
     'normalizes %s input at its supported precision', (currency, valid) => {
       expect(normalizeCardSettlementAmountInput(valid, currency)).toBe(valid)
@@ -115,6 +106,26 @@ describe('minor units, top-up cap, and Oracle cache policy', () => {
     expect(canSubmitCardSettlementCurrency('USD', now + 1, now)).toBe(true)
     expect(canSubmitCardSettlementCurrency('USD', undefined, now)).toBe(true)
     expect(canSubmitCardSettlementCurrency('USDC', undefined, now)).toBe(true)
+    expect(canSubmitCardSettlementCurrency('CAD', now - CARD_SETTLEMENT_ORACLE_TTL_MS - 1, now)).toBe(false)
+  })
+
+  it('blocks CAD when oracle timestamp is ahead of now (clock rollback)', () => {
+    const now = 1_000_000
+    expect(canSubmitCardSettlementCurrency('CAD', now + 1, now)).toBe(false)
+  })
+
+  it('allows CAD within TTL-1 boundary', () => {
+    const now = 1_000_000
+    expect(canSubmitCardSettlementCurrency('CAD', now - CARD_SETTLEMENT_ORACLE_TTL_MS + 1, now)).toBe(true)
+  })
+
+  it('allows CAD at exact TTL boundary', () => {
+    const now = 1_000_000
+    expect(canSubmitCardSettlementCurrency('CAD', now - CARD_SETTLEMENT_ORACLE_TTL_MS, now)).toBe(true)
+  })
+
+  it('blocks CAD beyond TTL boundary', () => {
+    const now = 1_000_000
     expect(canSubmitCardSettlementCurrency('CAD', now - CARD_SETTLEMENT_ORACLE_TTL_MS - 1, now)).toBe(false)
   })
 

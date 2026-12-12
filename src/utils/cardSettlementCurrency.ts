@@ -159,14 +159,6 @@ export function cardSettlementOracleRateNumberFromE18(rateE18: bigint | null | u
   return Number.isFinite(value) && value > 0 ? value : null
 }
 
-/** P50 乙临时口径，B4-BE 上线后切回 cardSettlementTopupCapFromE18。 */
-export function cardSettlementLegacyBackendTopupCap(currency: string, membershipFeeMode: boolean): number | null {
-  const code = normalizeCardSettlementCurrencyCode(currency)
-  if (!code) return null
-  if (membershipFeeMode && code === 'CAD') return 67_567
-  return 50_000
-}
-
 export function isCardSettlementOracleFresh(
   currency: string,
   fetchedAt: number | null | undefined,

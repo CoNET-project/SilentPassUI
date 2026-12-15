@@ -24113,6 +24113,27 @@ const handleCardIssuanceSocialExchangeImagePick: React.ChangeEventHandler<HTMLIn
          couponsRowsForPublish,
          productionsRowsForPublish
        );
+       if (loadingScope === 'default') {
+         const existingStoreCard = cardIssuanceExistingCard?.cardAddress;
+         const storeCardMatches =
+           cardIssuanceExistingCard == null ||
+           (typeof existingStoreCard === 'string' &&
+             typeof resolvedPublishCardAddr === 'string' &&
+             ethers.isAddress(existingStoreCard) &&
+             ethers.isAddress(resolvedPublishCardAddr) &&
+             ethers.getAddress(existingStoreCard) !== ethers.ZeroAddress &&
+             ethers.getAddress(resolvedPublishCardAddr) !== ethers.ZeroAddress &&
+             ethers.getAddress(existingStoreCard) === ethers.getAddress(resolvedPublishCardAddr));
+         const storeSaved = storeCardMatches
+           ? await persistCardStoreDraft(resolvedPublishCardAddr, cardConfiguratorDraftEoaKey)
+           : false;
+         if (!storeSaved) {
+           setCardIssuanceOwnerAdminNotice({
+             kind: 'warn',
+             text: 'Card published. Store address was not saved. Verify the owner and address before updating this card.',
+           });
+         }
+       }
        return true;
      }
      return publishFail(res.error ?? 'Publish failed.');
@@ -52593,4 +52614,100 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
  }
 
  return renderDashboard();
+}
+
+const CARD_STORE_CONTROL_RE = /[\u0000-\u001F\u007F-\u009F]/;
+
+function cardStorePresent(v: unknown): boolean {
+  return typeof v === 'string' && v.trim().length > 0;
+}
+
+function cardStoreText(v: unknown): string | undefined {
+  if (typeof v !== 'string') return undefined;
+  const s = v.normalize('NFC').trim();
+  const len = Array.from(s).length;
+  if (len < 1 || len > 128 || CARD_STORE_CONTROL_RE.test(s)) return undefined;
+  return s;
+}
+
+function cardStoreCountry(v: unknown): string | undefined {
+  if (typeof v !== 'string') return undefined;
+  const s = v.normalize('NFC').trim();
+  if (/^[A-Z]{2}$/.test(s)) return s;
+  if (s === 'Canada') return 'CA';
+  if (s === 'United States') return 'US';
+  return undefined;
+}
+
+async function persistCardStoreDraft(card: string, eoa: string): Promise<boolean> {
+  try {
+    const owner = ethers.getAddress(eoa);
+    if (owner === ethers.ZeroAddress) return false;
+    const draft: unknown = await loadBusinessProfileDraftForEoa(owner);
+    const d: Record<string, unknown> =
+      draft !== null && typeof draft === 'object' ? (draft as Record<string, unknown>) : {};
+    if (!cardStorePresent(d.streetAddress) && !cardStorePresent(d.postalCode)) return true;
+
+    const line1 = cardStoreText(d.streetAddress);
+    const city = cardStoreText(d.city);
+    const state = cardStoreText(d.province);
+    const postal_code = cardStoreText(d.postalCode);
+    const country = cardStoreCountry(d.country);
+    if (!line1 || !city || !state || !postal_code || !country) return false;
+
+    const cardAddress = ethers.getAddress(card);
+    if (cardAddress === ethers.ZeroAddress) return false;
+
+    const armor = await getSessionPrivateKeyArmor();
+    if (!armor) return false;
+    const wallet = new ethers.Wallet(armor);
+    if (wallet.address !== owner) return false;
+
+    const liveOwner = ethers.getAddress(String(await getCardOwner(cardAddress)));
+    if (liveOwner === ethers.ZeroAddress || liveOwner !== owner) return false;
+    if (!armor || getSessionPrivateKeyArmor() !== armor) return false;
+
+    const version = Date.now();
+    if (!Number.isSafeInteger(version)) return false;
+    const deadline = Math.floor(version / 1000) + 120;
+    const address = { line1, city, state, postal_code, country };
+    const hash = ethers.keccak256(
+      ethers.toUtf8Bytes(JSON.stringify([line1, city, state, postal_code, country]))
+    );
+    const message = JSON.stringify(['BeamioCardStore/v1', cardAddress, owner, version, deadline, hash]);
+    const signature = await wallet.signMessage(message);
+
+    const endpoint = BEAMIO_APP_URL + '/api/updateCardShareMetadata';
+    if (new URL(endpoint).protocol !== 'https:') return false;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      if (!armor || getSessionPrivateKeyArmor() !== armor) return false;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          cardAddress,
+          privateStore: { owner, version, deadline, address, signature },
+        }),
+        redirect: 'error',
+        credentials: 'omit',
+        signal: controller.signal,
+      });
+      if (!res.ok) return false;
+      const body: unknown = await res.json();
+      if (body === null || typeof body !== 'object') return false;
+      const b = body as Record<string, unknown>;
+      if (b.success !== true || b.version !== version) return false;
+      if (typeof b.cardAddress !== 'string' || ethers.getAddress(b.cardAddress) !== cardAddress) {
+        return false;
+      }
+      return true;
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return false;
+  }
 }

@@ -14631,6 +14631,7 @@ const handlePublishCardIssuanceRef = useRef<
  const [settingsSecurityBackupOpen, setSettingsSecurityBackupOpen] = useState(false);
  const [settingsPrivateKeyRevealOpen, setSettingsPrivateKeyRevealOpen] = useState(false);
  const [cardIssuanceOnchainFetch, setCardIssuanceOnchainFetch] = useState<'idle' | 'loading' | 'done'>('idle');
+ const [cardIssuanceTrustedProof, setCardIssuanceTrustedProof] = useState<{ cardAddress: string; keyID: string } | null>(null);
  const [cardIssuanceExistingCard, setCardIssuanceExistingCard] = useState<{
    cardAddress: string;
    userCard: UserCardInfo;
@@ -25978,6 +25979,7 @@ const submitCardIssuanceSocialExchangeEditor = useCallback(async () => {
  ]);
 
  useEffect(() => {
+   setCardIssuanceTrustedProof(null);
    const shouldFetchIssuanceOnChain = cardIssuanceProgramsOrBusinessActive;
    if (!shouldFetchIssuanceOnChain) {
      return;
@@ -25999,6 +26001,7 @@ const submitCardIssuanceSocialExchangeEditor = useCallback(async () => {
        );
        const { cards, trusted } = await getCardsOfOwnerWithDetailsForProfile(p0);
        if (cancelled) return;
+       setCardIssuanceTrustedProof(cardStoreSoleTrustedProof({ cards, trusted }, p0.keyID));
        /** Untrusted failure ≠ no card — keep last trusted issuance row (local-first). */
        if (!trusted) {
          setCardIssuanceExistingCard((prev) =>
@@ -26973,6 +26976,99 @@ const submitCardIssuanceSocialExchangeEditor = useCallback(async () => {
  }, [merchantOwnCardAddress, currentEoa]);
  staffProgramBeamioCardAddressRef.current = staffProgramBeamioCardAddress;
  programReferrerEoaRef.current = currentEoa;
+ const cardStoreGenRef = useRef(0);
+ const cardStoreEoaRef = useRef<string | null>(null);
+ const cardStoreLinkedRef = useRef<string | null>(null);
+ const [cardStoreHomeLinked, setCardStoreHomeLinked] = useState<string | null>(null);
+ const cardStoreOnHomeLinked = useCallback((card: string | null) => {
+   const next = typeof card === 'string' ? card : null;
+   if (cardStoreLinkedRef.current === next) return;
+   cardStoreGenRef.current += 1;
+   cardStoreLinkedRef.current = next;
+   setCardStoreHomeLinked(next);
+ }, []);
+ useLayoutEffect(() => {
+   cardStoreEoaRef.current = typeof currentEoa === 'string' ? currentEoa : null;
+   cardStoreGenRef.current += 1;
+   cardStoreLinkedRef.current = null;
+   setCardStoreHomeLinked(null);
+ }, [currentEoa]);
+ const cardStoreHomeSnap = JSON.stringify([
+   location.pathname,
+   activeTab ?? null,
+   currentEoa ?? null,
+   profiles?.[0]?.keyID ?? null,
+   cardStoreHomeLinked,
+   staffProgramBeamioCardAddress ?? null,
+   merchantOwnCardAddress ?? null,
+   cardIssuanceExistingCard?.cardAddress ?? null,
+   cardIssuanceOnchainFetch ?? null,
+   cardIssuanceTrustedProof ?? null,
+   isWorkspaceAccessGranted() === true,
+   existingCardBusinessProfile ?? null,
+ ]);
+ useEffect(() => {
+   const stop = (): void => {
+     cardStoreGenRef.current += 1;
+   };
+   const owner = typeof currentEoa === 'string' ? currentEoa : null;
+   const card = cardStoreHomeLinked;
+   const p0 = profiles?.[0];
+   const addr = (v: unknown): string | null => {
+     if (typeof v !== 'string') return null;
+     try {
+       return ethers.getAddress(v);
+     } catch {
+       return null;
+     }
+   };
+   const linked = addr(card);
+   const verified =
+     linked !== null &&
+     addr(staffProgramBeamioCardAddress) === linked &&
+     addr(merchantOwnCardAddress) === linked &&
+     addr(cardIssuanceExistingCard?.cardAddress) === linked;
+   const gen = cardStoreGenRef.current;
+   const isCurrent = (): boolean =>
+     cardStoreGenRef.current === gen &&
+     cardStoreEoaRef.current === owner &&
+     cardStoreLinkedRef.current === card &&
+     location.pathname === '/native-pos' &&
+     activeTab === 'Overview' &&
+     cardIssuanceOnchainFetch === 'done' &&
+     isWorkspaceAccessGranted() === true;
+   const trustedProof = cardIssuanceTrustedProof;
+   const proofOk =
+     trustedProof !== null &&
+     linked !== null &&
+     addr(trustedProof.cardAddress) === linked &&
+     addr(trustedProof.keyID) !== null &&
+     addr(trustedProof.keyID) === addr(p0?.keyID);
+   if (owner === null || linked === null || !verified || !p0 || !proofOk || !isCurrent()) return stop;
+   const key = owner + '|' + linked;
+   let reserved = false;
+   if (cardStoreSentKeys.has(key)) return stop;
+   void (async () => {
+     try {
+       await persistCardStoreDraft(linked, owner, {
+         profileEoa: p0.keyID,
+         publicProfile: existingCardBusinessProfile ?? null,
+         isCurrent,
+         reserve: () => {
+           if (!isCurrent()) return false;
+           if (reserved) return true;
+           if (cardStoreSentKeys.has(key)) return false;
+           cardStoreSentKeys.add(key);
+           reserved = true;
+           return true;
+         },
+       });
+     } catch {
+       return;
+     }
+   })();
+   return stop;
+ }, [cardStoreHomeSnap]);
 
  useEffect(() => {
    if (!currentEoa || !staffProgramBeamioCardAddress || !ethers.isAddress(currentEoa) || !ethers.isAddress(staffProgramBeamioCardAddress)) {
@@ -36349,7 +36445,7 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
             className={`mx-auto w-full animate-in fade-in duration-500 ${!showBizFirstMembershipOnboarding ? 'max-w-[1400px] space-y-3' : 'max-w-[1400px] space-y-4'}`}
           >
             {isAdminForUI && staffProgramBeamioCardAddress && (
-              <MerchantCardStripePanel cardAddress={staffProgramBeamioCardAddress} />
+              <MerchantCardStripePanel cardAddress={staffProgramBeamioCardAddress} onHomeLinked={cardStoreOnHomeLinked} />
             )}
             {hasAaAccount && SHOW_LINKED_MERCHANT_CARD_PANEL && staffProgramBeamioCardAddress && showFixedCardMetadata && (
               <div className="flex justify-end">
@@ -52639,7 +52735,60 @@ function cardStoreCountry(v: unknown): string | undefined {
   return undefined;
 }
 
-async function persistCardStoreDraft(card: string, eoa: string): Promise<boolean> {
+type CardStoreAuto = {
+  profileEoa: string;
+  publicProfile: unknown;
+  isCurrent: () => boolean;
+  reserve: () => boolean;
+};
+
+const CARD_STORE_PLACEHOLDER_RE = /^(unknown|n\/?a|none|null|undefined|tbd|todo|placeholder|-+|\?+)$/i;
+
+function cardStoreDraftKey(d: Record<string, unknown>): string {
+  return JSON.stringify([
+    cardStoreText(d.storeName) ?? null,
+    cardStoreText(d.streetAddress) ?? null,
+    cardStoreText(d.city) ?? null,
+    cardStoreText(d.province) ?? null,
+    cardStoreText(d.postalCode) ?? null,
+    cardStoreCountry(d.country) ?? null,
+    cardStoreBusinessType(d.businessType),
+  ]);
+}
+
+const CARD_STORE_BUSINESS_TYPES = ['solo', 'chain', 'ngo', 'government', 'other'] as const;
+
+function cardStoreBusinessType(v: unknown): string {
+  if (v === undefined || v === null || (typeof v === 'string' && v.trim() === '')) return 'missing';
+  return typeof v === 'string' && (CARD_STORE_BUSINESS_TYPES as readonly string[]).includes(v) ? v : 'unknown';
+}
+
+function cardStoreBusinessTypeMatches(pub: unknown, draft: unknown): boolean {
+  const a = cardStoreBusinessType(pub);
+  const b = cardStoreBusinessType(draft);
+  if (a === 'chain' || b === 'chain' || a === 'unknown' || b === 'unknown') return false;
+  if (a === b) return true;
+  const lenient = (t: string): boolean => t === 'solo' || t === 'missing';
+  return lenient(a) && lenient(b);
+}
+
+const cardStoreSentKeys = new Set<string>();
+
+function cardStoreSoleTrustedProof(
+  res: { cards?: unknown; trusted?: unknown },
+  keyID: unknown
+): { cardAddress: string; keyID: string } | null {
+  if (res.trusted !== true || !Array.isArray(res.cards) || res.cards.length !== 1) return null;
+  const raw = (res.cards[0] as { cardAddress?: unknown } | null)?.cardAddress;
+  if (typeof raw !== 'string' || typeof keyID !== 'string') return null;
+  try {
+    return { cardAddress: ethers.getAddress(raw), keyID: ethers.getAddress(keyID) };
+  } catch {
+    return null;
+  }
+}
+
+async function persistCardStoreDraft(card: string, eoa: string, auto?: CardStoreAuto): Promise<boolean> {
   try {
     const owner = ethers.getAddress(eoa);
     if (owner === ethers.ZeroAddress) return false;
@@ -52657,6 +52806,24 @@ async function persistCardStoreDraft(card: string, eoa: string): Promise<boolean
 
     const cardAddress = ethers.getAddress(card);
     if (cardAddress === ethers.ZeroAddress) return false;
+    const draftKey = cardStoreDraftKey(d);
+    if (auto) {
+      const pub: Record<string, unknown> =
+        auto.publicProfile !== null && typeof auto.publicProfile === 'object'
+          ? (auto.publicProfile as Record<string, unknown>)
+          : {};
+      const storeName = cardStoreText(d.storeName);
+      const pubStore = cardStoreText(pub.storeName);
+      const pubCity = cardStoreText(pub.city);
+      const pubProvince = cardStoreText(pub.province);
+      const pubCountry = cardStoreCountry(pub.country);
+      if (!storeName || !pubStore || !pubCity || !pubProvince || !pubCountry) return false;
+      if (!cardStoreBusinessTypeMatches(pub.businessType, d.businessType)) return false;
+      if (storeName !== pubStore || city !== pubCity || state !== pubProvince || country !== pubCountry) return false;
+      if ([storeName, line1, city, state, postal_code, pubStore, pubCity, pubProvince].some((v) => CARD_STORE_PLACEHOLDER_RE.test(v))) return false;
+      if (ethers.getAddress(auto.profileEoa) !== owner) return false;
+      if (!auto.isCurrent()) return false;
+    }
 
     const armor = await getSessionPrivateKeyArmor();
     if (!armor) return false;
@@ -52665,7 +52832,18 @@ async function persistCardStoreDraft(card: string, eoa: string): Promise<boolean
 
     const liveOwner = ethers.getAddress(String(await getCardOwner(cardAddress)));
     if (liveOwner === ethers.ZeroAddress || liveOwner !== owner) return false;
-    if (!armor || getSessionPrivateKeyArmor() !== armor) return false;
+    if (!armor || (await getSessionPrivateKeyArmor()) !== armor) return false;
+    const recheck = async (): Promise<boolean> => {
+      if (!auto) return true;
+      if (!auto.isCurrent()) return false;
+      if (!armor || (await getSessionPrivateKeyArmor()) !== armor) return false;
+      const again: unknown = await loadBusinessProfileDraftForEoa(owner);
+      const e: Record<string, unknown> =
+        again !== null && typeof again === 'object' ? (again as Record<string, unknown>) : {};
+      return cardStoreDraftKey(e) === draftKey;
+    };
+    if (!(await recheck())) return false;
+    if (auto && !auto.reserve()) return false;
 
     const version = Date.now();
     if (!Number.isSafeInteger(version)) return false;
@@ -52674,7 +52852,11 @@ async function persistCardStoreDraft(card: string, eoa: string): Promise<boolean
     const hash = ethers.keccak256(
       ethers.toUtf8Bytes(JSON.stringify([line1, city, state, postal_code, country]))
     );
-    const message = JSON.stringify(['BeamioCardStore/v1', cardAddress, owner, version, deadline, hash]);
+    const message = JSON.stringify(
+      auto
+        ? ['BeamioCardStore/v1', cardAddress, owner, version, deadline, hash, 'fillMissing']
+        : ['BeamioCardStore/v1', cardAddress, owner, version, deadline, hash]
+    );
     const signature = await wallet.signMessage(message);
 
     const endpoint = BEAMIO_APP_URL + '/api/updateCardShareMetadata';
@@ -52683,13 +52865,15 @@ async function persistCardStoreDraft(card: string, eoa: string): Promise<boolean
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15000);
     try {
-      if (!armor || getSessionPrivateKeyArmor() !== armor) return false;
+      if (!armor || (await getSessionPrivateKeyArmor()) !== armor) return false;
+      if (!(await recheck())) return false;
+      if (auto && !auto.reserve()) return false;
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           cardAddress,
-          privateStore: { owner, version, deadline, address, signature },
+          privateStore: { owner, version, deadline, address, signature, ...(auto ? { mode: 'fillMissing' } : {}) },
         }),
         redirect: 'error',
         credentials: 'omit',

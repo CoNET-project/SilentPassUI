@@ -29,6 +29,7 @@ type StripeStatus = {
 
 type Props = {
 	cardAddress: string
+	onHomeLinked?: (card: string | null) => void
 }
 
 const stripeEndpoint = (path: string) => `${beamioApi}/api/merchantCardStripe/${path}`
@@ -228,8 +229,17 @@ async function fetchStripeStatus(cardAddress: string): Promise<Response> {
 	}
 }
 
-export default function MerchantCardStripePanel({ cardAddress }: Props) {
+export default function MerchantCardStripePanel({ cardAddress, onHomeLinked }: Props) {
 	const { profiles } = useDaemonContext()
+	const onHomeLinkedRef = useRef(onHomeLinked)
+	onHomeLinkedRef.current = onHomeLinked
+	const homeLinkEpochRef = useRef(0)
+	useEffect(() => {
+		return () => {
+			homeLinkEpochRef.current += 1
+			onHomeLinkedRef.current?.(null)
+		}
+	}, [])
 	const [status, setStatus] = useState<StripeStatus | null>(null)
 	const [busy, setBusy] = useState(false)
 	const [menuOpen, setMenuOpen] = useState(false)
@@ -254,6 +264,9 @@ export default function MerchantCardStripePanel({ cardAddress }: Props) {
 	}, [])
 
 	const loadStatus = useCallback(async () => {
+		homeLinkEpochRef.current += 1
+		const epoch = homeLinkEpochRef.current
+		onHomeLinkedRef.current?.(null)
 		if (!ethers.isAddress(cardAddress)) return
 		try {
 			const response = await fetchStripeStatus(cardAddress)
@@ -273,11 +286,15 @@ export default function MerchantCardStripePanel({ cardAddress }: Props) {
 						: [],
 				adminLimitStatus: Array.isArray(body.adminLimitStatus) ? body.adminLimitStatus : [],
 			}
+			const bodyCard = (body as { cardAddress?: unknown }).cardAddress
+			const linkedCard = typeof bodyCard === 'string' && ethers.isAddress(bodyCard) && bodyCard === cardAddress && body.linked === true && body.connected === true && body.chargesEnabled === true && body.detailsSubmitted === true ? ethers.getAddress(bodyCard) : null
+			if (epoch === homeLinkEpochRef.current) onHomeLinkedRef.current?.(linkedCard)
 			setStatus(nextStatus)
 			if (!nextStatus.connected) {
 				setMenuOpen(false)
 			}
 		} catch (e: any) {
+			if (epoch === homeLinkEpochRef.current) onHomeLinkedRef.current?.(null)
 			setError(e?.message ?? String(e))
 		}
 	}, [cardAddress])
@@ -443,6 +460,8 @@ export default function MerchantCardStripePanel({ cardAddress }: Props) {
 	const disconnectStripe = useCallback(async () => {
 		if (disconnectInFlightRef.current) return
 		disconnectInFlightRef.current = true
+		homeLinkEpochRef.current += 1
+		onHomeLinkedRef.current?.(null)
 		setDisconnecting(true)
 		setError('')
 		try {

@@ -49123,6 +49123,10 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                      if (location.pathname !== '/native-pos' && !isTerminalsMarketRoute && !isBusinessRoute) {
                        navigate('/native-pos');
                      }
+                     requestAnimationFrame(() => {
+                       mobileScrollContainerRef.current?.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+                       window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+                     });
                    }}
                    className="group relative w-full overflow-hidden rounded-full bg-[#0051d1] py-5 font-manrope text-lg font-bold text-white shadow-[0_20px_40px_rgba(21,98,240,0.2)] transition-all hover:scale-[1.02] active:scale-[0.98]"
                  >

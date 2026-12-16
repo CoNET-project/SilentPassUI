@@ -55,15 +55,28 @@ module.exports = {
             webpackConfig.plugins = webpackConfig.plugins || [];
             webpackConfig.plugins.push(new BuildProgressPlugin());
             if (process.env.NODE_ENV === 'production') {
+                // Shared compress options for every Terser instance below.
+                const sharedCompress = () => ({
+                    // Gossip listen logs must use gossipLog() (bracket+apply).
+                    // Direct console.* CallExpressions are stripped here.
+                    drop_console: true, // 去除 console
+                    drop_debugger: true // 去除 debugger
+                });
+                // Worker chunk static/js/741.<8 hex>.chunk.js: identifier mangling off so its short
+                // names stay stable across fresh builds. The two instances are mutually exclusive.
+                const stableWorkerChunk = /^static\/js\/741\.[0-9a-f]{8}\.chunk\.js$/;
                 webpackConfig.optimization.minimizer = [
                     new TerserPlugin({
+                        include: stableWorkerChunk,
                         terserOptions: {
-                            compress: {
-                                // Gossip listen logs must use gossipLog() (bracket+apply).
-                                // Direct console.* CallExpressions are stripped here.
-                                drop_console: true, // 去除 console
-                                drop_debugger: true // 去除 debugger
-                            }
+                            mangle: false,
+                            compress: sharedCompress()
+                        }
+                    }),
+                    new TerserPlugin({
+                        exclude: stableWorkerChunk,
+                        terserOptions: {
+                            compress: sharedCompress()
                         }
                     })
                 ];

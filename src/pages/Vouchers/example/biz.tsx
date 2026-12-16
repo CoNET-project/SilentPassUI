@@ -1,4 +1,6 @@
 import { outboundSrc } from '@/utils/legacyBeamioLinks'
+import { CARD_STORE_SAVED_TEXT, CARD_STORE_UNCONFIRMED_TEXT, CARD_STORE_SAVE_WAIT_MS, cardStoreAfterAttempt, cardStoreReleaseFailedKeys, cardStoreSaveSettledNext, cardStoreSaveTimerNeeded } from '../../../utils/cardStoreSaveGate';
+import type { CardStoreSettle } from '../../../utils/cardStoreSaveGate';
 import React, {
   Fragment,
   useState,
@@ -26987,12 +26989,75 @@ const submitCardIssuanceSocialExchangeEditor = useCallback(async () => {
    cardStoreLinkedRef.current = next;
    setCardStoreHomeLinked(next);
  }, []);
+ const cardStoreSaveSeqRef = useRef(0);
+ const cardStoreSaveIntentRef = useRef<{ seq: number; owner: string; settled: CardStoreSettle | null } | null>(null);
+ const cardStoreSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+ const [cardStoreSaveNotice, setCardStoreSaveNotice] = useState<{ kind: 'ok' | 'warn'; text: string } | null>(null);
+ const cancelCardStoreSave = useCallback((): void => {
+   if (cardStoreSaveTimerRef.current !== null) {
+     clearTimeout(cardStoreSaveTimerRef.current);
+     cardStoreSaveTimerRef.current = null;
+   }
+   cardStoreSaveIntentRef.current = null;
+   cardStoreSaveSeqRef.current += 1;
+   setCardStoreSaveNotice(null);
+ }, []);
+ const settleCardStoreSave = useCallback((seq: number, owner: string, kind: CardStoreSettle): void => {
+   const intent = cardStoreSaveIntentRef.current;
+   if (!intent || intent.seq !== seq || intent.owner !== owner) return;
+   if (cardStoreEoaRef.current !== owner) return;
+   const next = cardStoreSaveSettledNext(intent.settled, kind);
+   if (next === intent.settled) return;
+   intent.settled = next;
+   if (cardStoreSaveTimerRef.current !== null) {
+     clearTimeout(cardStoreSaveTimerRef.current);
+     cardStoreSaveTimerRef.current = null;
+   }
+   setCardStoreSaveNotice(
+     next === 'saved'
+       ? { kind: 'ok', text: CARD_STORE_SAVED_TEXT }
+       : { kind: 'warn', text: CARD_STORE_UNCONFIRMED_TEXT }
+   );
+ }, []);
+ const startCardStoreSaveIntent = (): void => {
+   cancelCardStoreSave();
+   const owner = typeof currentEoa === 'string' ? currentEoa : null;
+   if (owner === null || !ethers.isAddress(owner)) return;
+   cardStoreReleaseFailedKeys(cardStoreSentKeys, cardStoreFailedKeys, owner);
+   const seq = cardStoreSaveSeqRef.current;
+   cardStoreSaveIntentRef.current = { seq, owner, settled: null };
+   const hasCard = Boolean(staffProgramBeamioCardAddress);
+   void (async () => {
+     let draftHasAddressInput = false;
+     try {
+       const draft: unknown = await loadBusinessProfileDraftForEoa(owner);
+       const d: Record<string, unknown> =
+         draft !== null && typeof draft === 'object' ? (draft as Record<string, unknown>) : {};
+       draftHasAddressInput = cardStorePresent(d.streetAddress) || cardStorePresent(d.postalCode);
+     } catch {
+       return;
+     }
+     if (!cardStoreSaveTimerNeeded({ hasOwner: true, hasCardOnFile: hasCard, draftHasAddressInput })) return;
+     const intent = cardStoreSaveIntentRef.current;
+     if (!intent || intent.seq !== seq || cardStoreEoaRef.current !== owner) return;
+     cardStoreSaveTimerRef.current = setTimeout(() => {
+       cardStoreSaveTimerRef.current = null;
+       const now = cardStoreSaveIntentRef.current;
+       if (now && now.seq === seq && now.settled === null) settleCardStoreSave(seq, owner, 'unconfirmed');
+     }, CARD_STORE_SAVE_WAIT_MS);
+   })();
+ };
  useLayoutEffect(() => {
    cardStoreEoaRef.current = typeof currentEoa === 'string' ? currentEoa : null;
    cardStoreGenRef.current += 1;
    cardStoreLinkedRef.current = null;
    setCardStoreHomeLinked(null);
- }, [currentEoa]);
+   cancelCardStoreSave();
+ }, [currentEoa, cancelCardStoreSave]);
+ useEffect(() => {
+   if (activeTab !== 'Overview') cancelCardStoreSave();
+ }, [activeTab, cancelCardStoreSave]);
+ useEffect(() => () => cancelCardStoreSave(), [cancelCardStoreSave]);
  const cardStoreHomeSnap = JSON.stringify([
    location.pathname,
    activeTab ?? null,
@@ -27049,8 +27114,11 @@ const submitCardIssuanceSocialExchangeEditor = useCallback(async () => {
    let reserved = false;
    if (cardStoreSentKeys.has(key)) return stop;
    void (async () => {
+     const seq = cardStoreSaveSeqRef.current;
+     let confirmed = false;
+     let returned: boolean | null = null;
      try {
-       await persistCardStoreDraft(linked, owner, {
+       returned = await persistCardStoreDraft(linked, owner, {
          profileEoa: p0.keyID,
          publicProfile: existingCardBusinessProfile ?? null,
          isCurrent,
@@ -27062,10 +27130,16 @@ const submitCardIssuanceSocialExchangeEditor = useCallback(async () => {
            reserved = true;
            return true;
          },
+         onConfirmed: () => {
+           confirmed = true;
+         },
        });
      } catch {
-       return;
+       returned = null;
      }
+     const after = cardStoreAfterAttempt({ reserved, confirmed, returned, current: isCurrent() });
+     if (after.markFailed) cardStoreFailedKeys.add(key);
+     if (after.settle !== null) settleCardStoreSave(seq, owner, after.settle);
    })();
    return stop;
  }, [cardStoreHomeSnap]);
@@ -36427,6 +36501,14 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
       >
         {mobileGlobalSearchBarVisible ? (
           <div className="shrink-0 lg:hidden" style={MOBILE_FLOATING_BAR_SCROLL_CLEARANCE_STYLE} aria-hidden />
+        ) : null}
+        {cardStoreSaveNotice && activeTab === 'Overview' ? (
+          <p
+            role="status"
+            className={`mb-2 text-xs font-semibold ${cardStoreSaveNotice.kind === 'ok' ? 'text-emerald-950/90' : 'text-amber-900'}`}
+          >
+            {cardStoreSaveNotice.text}
+          </p>
         ) : null}
         {activeTab === 'Media' ? (
           <MediaLibraryPage
@@ -49035,9 +49117,13 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                <div className="pt-4">
                  <button
                    type="button"
-                   onClick={() =>
-                     handleTabChange(canEnterProgramArea ? PROGRAM_TAB_BASIC : 'Overview')
-                   }
+                   onClick={() => {
+                     startCardStoreSaveIntent();
+                     handleTabChange('Overview');
+                     if (location.pathname !== '/native-pos' && !isTerminalsMarketRoute && !isBusinessRoute) {
+                       navigate('/native-pos');
+                     }
+                   }}
                    className="group relative w-full overflow-hidden rounded-full bg-[#0051d1] py-5 font-manrope text-lg font-bold text-white shadow-[0_20px_40px_rgba(21,98,240,0.2)] transition-all hover:scale-[1.02] active:scale-[0.98]"
                  >
                    <div className="absolute inset-0 bg-white/10 opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
@@ -52740,6 +52826,7 @@ type CardStoreAuto = {
   publicProfile: unknown;
   isCurrent: () => boolean;
   reserve: () => boolean;
+  onConfirmed?: () => void;
 };
 
 const CARD_STORE_PLACEHOLDER_RE = /^(unknown|n\/?a|none|null|undefined|tbd|todo|placeholder|-+|\?+)$/i;
@@ -52773,6 +52860,7 @@ function cardStoreBusinessTypeMatches(pub: unknown, draft: unknown): boolean {
 }
 
 const cardStoreSentKeys = new Set<string>();
+const cardStoreFailedKeys = new Set<string>();
 
 function cardStoreSoleTrustedProof(
   res: { cards?: unknown; trusted?: unknown },
@@ -52887,6 +52975,7 @@ async function persistCardStoreDraft(card: string, eoa: string, auto?: CardStore
       if (typeof b.cardAddress !== 'string' || ethers.getAddress(b.cardAddress) !== cardAddress) {
         return false;
       }
+      if (auto?.onConfirmed) auto.onConfirmed();
       return true;
     } finally {
       clearTimeout(timer);

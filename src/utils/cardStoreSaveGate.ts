@@ -49,3 +49,68 @@ export function cardStoreReleaseFailedKeys(
   }
   return released;
 }
+
+export type CardStoreWriteStep =
+  | 'start'
+  | 'empty'
+  | 'address'
+  | 'card'
+  | 'wallet'
+  | 'owner'
+  | 'sign'
+  | 'sent'
+  | 'response'
+  | 'saved';
+
+export type CardStoreWriteReport = { step: CardStoreWriteStep; status: number | null };
+
+export const CARD_STORE_WRITE_ADDRESS_TEXT =
+  'Store address not saved. Fill in street, city, province, postal code and country, then save again.';
+export const CARD_STORE_WRITE_CARD_TEXT =
+  'Store address not saved. The active merchant card could not be confirmed.';
+export const CARD_STORE_WRITE_WALLET_TEXT =
+  'Store address not saved. Unlock with the card owner account, then save again.';
+export const CARD_STORE_WRITE_OWNER_TEXT =
+  'Store address not saved. This account could not be confirmed as the card owner.';
+export const CARD_STORE_WRITE_NOT_SENT_TEXT = 'Store address not saved. Nothing was sent.';
+export const CARD_STORE_WRITE_NO_REPLY_TEXT =
+  'Store address not confirmed. No valid reply from the server.';
+
+export function cardStoreWriteStatusText(status: number): string {
+  return 'Store address not saved. Server status ' + String(status) + '.';
+}
+
+export function cardStoreWriteNotice(
+  ok: boolean,
+  report: CardStoreWriteReport
+): { kind: 'ok' | 'warn'; text: string } | null {
+  if (ok) {
+    if (report.step === 'saved') return { kind: 'ok', text: CARD_STORE_SAVED_TEXT };
+    if (report.step === 'empty') return null;
+    return { kind: 'warn', text: CARD_STORE_WRITE_NO_REPLY_TEXT };
+  }
+  switch (report.step) {
+    case 'address':
+      return { kind: 'warn', text: CARD_STORE_WRITE_ADDRESS_TEXT };
+    case 'card':
+      return { kind: 'warn', text: CARD_STORE_WRITE_CARD_TEXT };
+    case 'wallet':
+      return { kind: 'warn', text: CARD_STORE_WRITE_WALLET_TEXT };
+    case 'owner':
+      return { kind: 'warn', text: CARD_STORE_WRITE_OWNER_TEXT };
+    case 'sent': {
+      const status = report.status;
+      if (typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599) {
+        return { kind: 'warn', text: cardStoreWriteStatusText(status) };
+      }
+      return { kind: 'warn', text: CARD_STORE_WRITE_NO_REPLY_TEXT };
+    }
+    case 'response':
+    case 'saved':
+      return { kind: 'warn', text: CARD_STORE_WRITE_NO_REPLY_TEXT };
+    case 'start':
+    case 'sign':
+    case 'empty':
+      return { kind: 'warn', text: CARD_STORE_WRITE_NOT_SENT_TEXT };
+  }
+}

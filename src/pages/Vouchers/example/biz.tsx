@@ -1,6 +1,6 @@
 import { outboundSrc } from '@/utils/legacyBeamioLinks'
-import { CARD_STORE_SAVED_TEXT, CARD_STORE_UNCONFIRMED_TEXT, CARD_STORE_SAVE_WAIT_MS, cardStoreAfterAttempt, cardStoreReleaseFailedKeys, cardStoreSaveSettledNext, cardStoreSaveTimerNeeded } from '../../../utils/cardStoreSaveGate';
-import type { CardStoreSettle } from '../../../utils/cardStoreSaveGate';
+import { CARD_STORE_SAVED_TEXT, CARD_STORE_UNCONFIRMED_TEXT, CARD_STORE_WRITE_CARD_TEXT, cardStoreAfterAttempt, cardStoreSaveSettledNext, cardStoreWriteNotice } from '../../../utils/cardStoreSaveGate';
+import type { CardStoreSettle, CardStoreWriteReport, CardStoreWriteStep } from '../../../utils/cardStoreSaveGate';
 import React, {
   Fragment,
   useState,
@@ -27019,32 +27019,33 @@ const submitCardIssuanceSocialExchangeEditor = useCallback(async () => {
        : { kind: 'warn', text: CARD_STORE_UNCONFIRMED_TEXT }
    );
  }, []);
- const startCardStoreSaveIntent = (): void => {
+ const saveCardStoreByOwner = (): void => {
+   const owner = typeof currentEoa === 'string' && ethers.isAddress(currentEoa) ? currentEoa : null;
+   const rawCard = staffProgramBeamioCardAddress;
    cancelCardStoreSave();
-   const owner = typeof currentEoa === 'string' ? currentEoa : null;
-   if (owner === null || !ethers.isAddress(owner)) return;
-   cardStoreReleaseFailedKeys(cardStoreSentKeys, cardStoreFailedKeys, owner);
+   if (owner === null || !rawCard || !ethers.isAddress(rawCard)) return;
+   const card = ethers.getAddress(rawCard);
+   const existing = cardIssuanceExistingCard?.cardAddress;
+   if (typeof existing === 'string' && ethers.isAddress(existing) && ethers.getAddress(existing) !== card) {
+     setCardStoreSaveNotice({ kind: 'warn', text: CARD_STORE_WRITE_CARD_TEXT });
+     return;
+   }
    const seq = cardStoreSaveSeqRef.current;
-   cardStoreSaveIntentRef.current = { seq, owner, settled: null };
-   const hasCard = Boolean(staffProgramBeamioCardAddress);
+   const key = owner + '|' + card;
+   const held = !cardStoreSentKeys.has(key);
+   if (held) cardStoreSentKeys.add(key);
    void (async () => {
-     let draftHasAddressInput = false;
+     const report: CardStoreWriteReport = { step: 'start', status: null };
+     let ok = false;
      try {
-       const draft: unknown = await loadBusinessProfileDraftForEoa(owner);
-       const d: Record<string, unknown> =
-         draft !== null && typeof draft === 'object' ? (draft as Record<string, unknown>) : {};
-       draftHasAddressInput = cardStorePresent(d.streetAddress) || cardStorePresent(d.postalCode);
+       ok = await persistCardStoreDraft(card, owner, undefined, report);
      } catch {
-       return;
+       ok = false;
      }
-     if (!cardStoreSaveTimerNeeded({ hasOwner: true, hasCardOnFile: hasCard, draftHasAddressInput })) return;
-     const intent = cardStoreSaveIntentRef.current;
-     if (!intent || intent.seq !== seq || cardStoreEoaRef.current !== owner) return;
-     cardStoreSaveTimerRef.current = setTimeout(() => {
-       cardStoreSaveTimerRef.current = null;
-       const now = cardStoreSaveIntentRef.current;
-       if (now && now.seq === seq && now.settled === null) settleCardStoreSave(seq, owner, 'unconfirmed');
-     }, CARD_STORE_SAVE_WAIT_MS);
+     if (held && !(ok && report.step === 'saved')) cardStoreSentKeys.delete(key);
+     if (cardStoreSaveSeqRef.current !== seq || cardStoreEoaRef.current !== owner) return;
+     const notice = cardStoreWriteNotice(ok, report);
+     if (notice) setCardStoreSaveNotice(notice);
    })();
  };
  useLayoutEffect(() => {
@@ -49118,7 +49119,7 @@ const topUpsIssuedLifetime = adminLifetime ? adminLifetime.vouchers : 0;
                  <button
                    type="button"
                    onClick={() => {
-                     startCardStoreSaveIntent();
+                     saveCardStoreByOwner();
                      handleTabChange('Overview');
                      if (location.pathname !== '/native-pos' && !isTerminalsMarketRoute && !isBusinessRoute) {
                        navigate('/native-pos');
@@ -52880,14 +52881,28 @@ function cardStoreSoleTrustedProof(
   }
 }
 
-async function persistCardStoreDraft(card: string, eoa: string, auto?: CardStoreAuto): Promise<boolean> {
+async function persistCardStoreDraft(
+  card: string,
+  eoa: string,
+  auto?: CardStoreAuto,
+  report?: CardStoreWriteReport
+): Promise<boolean> {
   try {
+    const mark = (step: CardStoreWriteStep): void => {
+      if (report) report.step = step;
+    };
+    mark('start');
+    if (report) report.status = null;
     const owner = ethers.getAddress(eoa);
     if (owner === ethers.ZeroAddress) return false;
     const draft: unknown = await loadBusinessProfileDraftForEoa(owner);
     const d: Record<string, unknown> =
       draft !== null && typeof draft === 'object' ? (draft as Record<string, unknown>) : {};
-    if (!cardStorePresent(d.streetAddress) && !cardStorePresent(d.postalCode)) return true;
+    if (!cardStorePresent(d.streetAddress) && !cardStorePresent(d.postalCode)) {
+      mark('empty');
+      return true;
+    }
+    mark('address');
 
     const line1 = cardStoreText(d.streetAddress);
     const city = cardStoreText(d.city);
@@ -52896,6 +52911,7 @@ async function persistCardStoreDraft(card: string, eoa: string, auto?: CardStore
     const country = cardStoreCountry(d.country);
     if (!line1 || !city || !state || !postal_code || !country) return false;
 
+    mark('card');
     const cardAddress = ethers.getAddress(card);
     if (cardAddress === ethers.ZeroAddress) return false;
     const draftKey = cardStoreDraftKey(d);
@@ -52917,13 +52933,16 @@ async function persistCardStoreDraft(card: string, eoa: string, auto?: CardStore
       if (!auto.isCurrent()) return false;
     }
 
+    mark('wallet');
     const armor = await getSessionPrivateKeyArmor();
     if (!armor) return false;
     const wallet = new ethers.Wallet(armor);
     if (wallet.address !== owner) return false;
 
+    mark('owner');
     const liveOwner = ethers.getAddress(String(await getCardOwner(cardAddress)));
     if (liveOwner === ethers.ZeroAddress || liveOwner !== owner) return false;
+    mark('wallet');
     if (!armor || (await getSessionPrivateKeyArmor()) !== armor) return false;
     const recheck = async (): Promise<boolean> => {
       if (!auto) return true;
@@ -52934,6 +52953,7 @@ async function persistCardStoreDraft(card: string, eoa: string, auto?: CardStore
         again !== null && typeof again === 'object' ? (again as Record<string, unknown>) : {};
       return cardStoreDraftKey(e) === draftKey;
     };
+    mark('sign');
     if (!(await recheck())) return false;
     if (auto && !auto.reserve()) return false;
 
@@ -52957,9 +52977,12 @@ async function persistCardStoreDraft(card: string, eoa: string, auto?: CardStore
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15000);
     try {
+      mark('wallet');
       if (!armor || (await getSessionPrivateKeyArmor()) !== armor) return false;
+      mark('sign');
       if (!(await recheck())) return false;
       if (auto && !auto.reserve()) return false;
+      mark('sent');
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -52971,7 +52994,8 @@ async function persistCardStoreDraft(card: string, eoa: string, auto?: CardStore
         credentials: 'omit',
         signal: controller.signal,
       });
-      if (!res.ok) return false;
+      if (!res.ok) { if (report) report.status = res.status; return false; }
+      mark('response');
       const body: unknown = await res.json();
       if (body === null || typeof body !== 'object') return false;
       const b = body as Record<string, unknown>;
@@ -52980,6 +53004,7 @@ async function persistCardStoreDraft(card: string, eoa: string, auto?: CardStore
         return false;
       }
       if (auto?.onConfirmed) auto.onConfirmed();
+      mark('saved');
       return true;
     } finally {
       clearTimeout(timer);
